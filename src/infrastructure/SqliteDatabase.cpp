@@ -77,6 +77,14 @@ bool SqliteDatabase::open(QString *errorMessage)
         m_database.close();
         return false;
     }
+    if (!pragmaQuery.exec(QStringLiteral("PRAGMA busy_timeout = 5000"))) {
+        if (errorMessage != nullptr) {
+            *errorMessage = QStringLiteral("Cannot configure SQLite busy timeout: %1")
+                                .arg(pragmaQuery.lastError().text());
+        }
+        m_database.close();
+        return false;
+    }
     if (m_databasePath != QStringLiteral(":memory:")
         && !pragmaQuery.exec(QStringLiteral("PRAGMA journal_mode = WAL"))) {
         if (errorMessage != nullptr) {

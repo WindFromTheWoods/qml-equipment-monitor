@@ -27,6 +27,20 @@ public:
         const TelemetrySample &sample,
         QString *errorMessage = nullptr) override;
 
+    /**
+     * @brief Persists multiple samples in one atomic storage transaction.
+     *
+     * @param[in] samples Samples to store in their supplied order.
+     * @param[out] errorMessage Optional destination for a diagnostic on failure;
+     * may be nullptr.
+     *
+     * @return true when the complete batch was committed successfully;
+     * otherwise false.
+     */
+    bool saveBatch(
+        const QList<TelemetrySample> &samples,
+        QString *errorMessage = nullptr);
+
     /** @copydoc ITelemetryRepository::recentSamples */
     [[nodiscard]] QList<TelemetrySample> recentSamples(
         const QUuid &deviceId,

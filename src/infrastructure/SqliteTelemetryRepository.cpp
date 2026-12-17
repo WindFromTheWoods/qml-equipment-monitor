@@ -23,29 +23,63 @@ bool SqliteTelemetryRepository::save(
     const TelemetrySample &sample,
     QString *errorMessage)
 {
+    return saveBatch(QList<TelemetrySample>{sample}, errorMessage);
+}
+
+bool SqliteTelemetryRepository::saveBatch(
+    const QList<TelemetrySample> &samples,
+    QString *errorMessage)
+{
     if (errorMessage != nullptr) {
         errorMessage->clear();
     }
 
-    QSqlQuery query(m_database->connection());
+    if (samples.isEmpty()) {
+        return true;
+    }
+
+    QSqlDatabase connection = m_database->connection();
+    if (!connection.transaction()) {
+        if (errorMessage != nullptr) {
+            *errorMessage = QStringLiteral("Cannot start telemetry batch transaction: %1")
+                                .arg(connection.lastError().text());
+        }
+        return false;
+    }
+
+    QSqlQuery query(connection);
     query.prepare(QStringLiteral(
         "INSERT INTO telemetry_samples("
         "device_id, metric_key, value, unit, timestamp_utc) "
         "VALUES(:device_id, :metric_key, :value, :unit, :timestamp_utc)"));
-    query.bindValue(
-        QStringLiteral(":device_id"),
-        sample.deviceId.toString(QUuid::WithoutBraces));
-    query.bindValue(QStringLiteral(":metric_key"), sample.metricKey);
-    query.bindValue(QStringLiteral(":value"), sample.value);
-    query.bindValue(QStringLiteral(":unit"), sample.unit);
-    query.bindValue(
-        QStringLiteral(":timestamp_utc"),
-        sample.timestamp.toUTC().toString(Qt::ISODateWithMs));
 
-    if (!query.exec()) {
+    for (const TelemetrySample &sample : samples) {
+        query.bindValue(
+            QStringLiteral(":device_id"),
+            sample.deviceId.toString(QUuid::WithoutBraces));
+        query.bindValue(QStringLiteral(":metric_key"), sample.metricKey);
+        query.bindValue(QStringLiteral(":value"), sample.value);
+        query.bindValue(QStringLiteral(":unit"), sample.unit);
+        query.bindValue(
+            QStringLiteral(":timestamp_utc"),
+            sample.timestamp.toUTC().toString(Qt::ISODateWithMs));
+
+        if (!query.exec()) {
+            connection.rollback();
+            if (errorMessage != nullptr) {
+                *errorMessage = QStringLiteral("Cannot persist telemetry batch: %1")
+                                    .arg(query.lastError().text());
+            }
+            return false;
+        }
+    }
+
+    query.finish();
+    if (!connection.commit()) {
+        connection.rollback();
         if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("Cannot persist telemetry sample: %1")
-                                .arg(query.lastError().text());
+            *errorMessage = QStringLiteral("Cannot commit telemetry batch: %1")
+                                .arg(connection.lastError().text());
         }
         return false;
     }

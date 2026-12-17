@@ -11,6 +11,8 @@ A desktop application for monitoring industrial equipment. The current version i
 - application-level `MonitoringService` coordinating transport, alarms, and persistence;
 - simulated compressor temperature published every 500 ms;
 - live chart containing the latest 120 measurements;
+- bounded telemetry and alarm queues that keep live SQLite writes off the UI thread;
+- configurable batch transactions and timer-based partial-batch flushing;
 - SQLite telemetry history with automatic versioned schema migrations;
 - restoration of recent telemetry and unresolved alarms after restart;
 - configurable high-temperature threshold;
@@ -37,15 +39,20 @@ The dependency direction is:
 QML View -> TelemetryViewModel -> MonitoringService -> Domain
                                          |       |
                                          v       v
-                                    Transport  Repository ports
+                                    Transport  Writer/Repository ports
                                          ^       ^
                                          |       |
                                   Infrastructure adapters
+                                                 |
+                                                 v
+                                  Bounded queue -> SQLite worker thread
 ```
 
-QML contains presentation logic only. `MonitoringService` coordinates the monitoring use case through `IDeviceTransport`, `ITelemetryRepository`, and `IAlarmRepository`. The current infrastructure layer supplies a simulated transport and SQLite adapters, while `TelemetryViewModel` formats restored and live state for QML.
+QML contains presentation logic only. `MonitoringService` coordinates the monitoring use case through `IDeviceTransport`, `ITelemetryWriter`, `ITelemetryRepository`, and `IAlarmRepository`. The current infrastructure layer supplies a simulated transport, a bounded asynchronous writer, and SQLite adapters, while `TelemetryViewModel` formats restored and live state for QML.
 
-The SQLite database is created in the platform-specific application data directory. Migration 1 creates the telemetry, alarm, and migration-history tables automatically. Telemetry samples and alarm acknowledgement state are restored when the application starts again.
+The SQLite database is created in the platform-specific application data directory. Migration 1 creates the telemetry, alarm, and migration-history tables automatically. The telemetry worker owns a separate thread-local SQLite connection, commits up to 128 samples per transaction and flushes partial batches every 250 ms. Queued samples are flushed during controlled shutdown. Telemetry samples and alarm acknowledgement state are restored when the application starts again.
+
+Alarm operations run in order on the same worker connection. Each operation reads the last committed alarm before applying its change. The dashboard updates only after a successful save. Rejected writes and queue overflow are reported to the operator. Startup history reads and the shutdown flush remain synchronous.
 
 ## Requirements
 
@@ -77,7 +84,7 @@ Qt Creator configures the required runtime paths automatically.
 
 ## Test
 
-The test suite validates metric filtering, strict threshold behavior, alarm creation, SQLite migrations, limited history ordering, alarm lifecycle persistence, and restoration across database restarts:
+The test suite validates metric filtering, strict threshold behavior, alarm creation, SQLite migrations, limited history ordering, alarm lifecycle persistence, restoration across database restarts, bounded queue behavior, timer-based flushing, batched load ingestion, and alarm ordering under write contention:
 
 ```powershell
 ctest --test-dir build --output-on-failure

@@ -13,6 +13,7 @@ namespace equipment {
 
 MonitoringService::MonitoringService(
     IDeviceTransport *transport,
+    ITelemetryWriter *telemetryWriter,
     ITelemetryRepository *telemetryRepository,
     IAlarmRepository *alarmRepository,
     QUuid deviceId,
@@ -20,12 +21,14 @@ MonitoringService::MonitoringService(
     QObject *parent)
     : QObject(parent)
     , m_transport(transport)
+    , m_telemetryWriter(telemetryWriter)
     , m_telemetryRepository(telemetryRepository)
     , m_alarmRepository(alarmRepository)
     , m_deviceId(std::move(deviceId))
     , m_alarmRule(std::move(alarmRule))
 {
     Q_ASSERT(m_transport != nullptr);
+    Q_ASSERT(m_telemetryWriter != nullptr);
     Q_ASSERT(m_telemetryRepository != nullptr);
     Q_ASSERT(m_alarmRepository != nullptr);
     Q_ASSERT(!m_deviceId.isNull());
@@ -40,6 +43,16 @@ MonitoringService::MonitoringService(
         &IDeviceTransport::statusChanged,
         this,
         &MonitoringService::onDeviceStatusChanged);
+    connect(
+        m_telemetryWriter,
+        &ITelemetryWriter::persistenceError,
+        this,
+        &MonitoringService::persistenceError);
+    connect(
+        m_telemetryWriter,
+        &ITelemetryWriter::alarmPersisted,
+        this,
+        &MonitoringService::onAlarmPersisted);
 }
 
 QUuid MonitoringService::deviceId() const
@@ -142,9 +155,8 @@ void MonitoringService::acknowledgeAlarm()
         return;
     }
 
-    Alarm alarm = *m_currentAlarm;
-    alarm.state = AlarmState::Acknowledged;
-    persistAlarm(alarm);
+    m_telemetryWriter->enqueueAlarm(
+        AlarmWrite{m_deviceId, m_currentAlarm->metricKey, std::nullopt, m_currentAlarm->id});
 }
 
 void MonitoringService::onTelemetryReceived(const TelemetrySample &sample)
@@ -153,10 +165,7 @@ void MonitoringService::onTelemetryReceived(const TelemetrySample &sample)
         return;
     }
 
-    QString errorMessage;
-    if (!m_telemetryRepository->save(sample, &errorMessage)) {
-        emit persistenceError(errorMessage);
-    }
+    m_telemetryWriter->enqueue(sample);
 
     if (sample.metricKey == m_alarmRule.metricKey) {
         m_lastSample = sample;
@@ -181,35 +190,13 @@ void MonitoringService::evaluateAlarm(const TelemetrySample &sample)
         return;
     }
 
-    const std::optional<Alarm> evaluatedAlarm = m_alarmEngine.evaluate(sample, m_alarmRule);
-
-    if (!evaluatedAlarm.has_value()) {
-        if (m_currentAlarm.has_value()
-            && m_currentAlarm->metricKey == m_alarmRule.metricKey) {
-            Alarm alarm = *m_currentAlarm;
-            alarm.state = AlarmState::Resolved;
-            persistAlarm(alarm);
-        }
-        return;
-    }
-
-    if (!m_currentAlarm.has_value()) {
-        persistAlarm(*evaluatedAlarm);
-        return;
-    }
-
-    Alarm alarm = *m_currentAlarm;
-    alarm.measuredValue = sample.value;
-    alarm.threshold = m_alarmRule.threshold;
-    alarm.severity = m_alarmRule.severity;
-    persistAlarm(alarm);
+    m_telemetryWriter->enqueueAlarm(
+        AlarmWrite{m_deviceId, sample.metricKey, m_alarmEngine.evaluate(sample, m_alarmRule), {}});
 }
 
-void MonitoringService::persistAlarm(const Alarm &alarm)
+void MonitoringService::onAlarmPersisted(const Alarm &alarm)
 {
-    QString errorMessage;
-    if (!m_alarmRepository->save(alarm, &errorMessage)) {
-        emit persistenceError(errorMessage.isEmpty() ? tr("Could not save alarm.") : errorMessage);
+    if (alarm.deviceId != m_deviceId || alarm.metricKey != m_alarmRule.metricKey) {
         return;
     }
 

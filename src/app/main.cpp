@@ -4,6 +4,7 @@
  */
 
 #include "application/MonitoringService.h"
+#include "infrastructure/AsyncTelemetryWriter.h"
 #include "infrastructure/SimulatedTransport.h"
 #include "infrastructure/SqliteAlarmRepository.h"
 #include "infrastructure/SqliteDatabase.h"
@@ -48,9 +49,22 @@ int main(int argc, char *argv[])
 
     equipment::SqliteTelemetryRepository telemetryRepository(&database);
     equipment::SqliteAlarmRepository alarmRepository(&database);
+    equipment::AsyncTelemetryWriter telemetryWriter(
+        databasePath,
+        equipment::AsyncTelemetryWriterOptions{
+            .batchSize = 128,
+            .maximumQueueSize = 10'000,
+            .flushIntervalMs = 250,
+        });
+    if (!telemetryWriter.start(&databaseError)) {
+        qCritical().noquote() << databaseError;
+        return EXIT_FAILURE;
+    }
+
     equipment::SimulatedTransport transport;
     equipment::MonitoringService monitoringService(
         &transport,
+        &telemetryWriter,
         &telemetryRepository,
         &alarmRepository,
         transport.device().id,

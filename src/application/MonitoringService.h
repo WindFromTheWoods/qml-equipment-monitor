@@ -9,6 +9,7 @@
 #include "application/IAlarmRepository.h"
 #include "application/IDeviceTransport.h"
 #include "application/ITelemetryRepository.h"
+#include "application/ITelemetryWriter.h"
 
 #include <QObject>
 
@@ -30,6 +31,7 @@ public:
     /**
      * @brief Creates a monitoring service for one device.
      * @param transport Non-owning telemetry transport pointer.
+     * @param telemetryWriter Non-owning asynchronous writer pointer.
      * @param telemetryRepository Non-owning telemetry repository pointer.
      * @param alarmRepository Non-owning alarm repository pointer.
      * @param deviceId Stable identifier of the monitored device.
@@ -38,6 +40,7 @@ public:
      */
     explicit MonitoringService(
         IDeviceTransport *transport,
+        ITelemetryWriter *telemetryWriter,
         ITelemetryRepository *telemetryRepository,
         IAlarmRepository *alarmRepository,
         QUuid deviceId,
@@ -137,11 +140,12 @@ private:
 
     /**
      * @brief Publishes the alarm change only after a successful save.
-     * @param alarm Alarm state to persist.
+     * @param alarm Committed alarm state from the writer.
      */
-    void persistAlarm(const Alarm &alarm);
+    void onAlarmPersisted(const Alarm &alarm);
 
     IDeviceTransport *m_transport; ///< Non-owning telemetry transport pointer.
+    ITelemetryWriter *m_telemetryWriter; ///< Non-owning asynchronous writer pointer.
     ITelemetryRepository *m_telemetryRepository; ///< Non-owning telemetry storage pointer.
     IAlarmRepository *m_alarmRepository; ///< Non-owning alarm storage pointer.
     QUuid m_deviceId; ///< Identifier accepted by this service instance.

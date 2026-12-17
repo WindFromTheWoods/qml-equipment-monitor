@@ -32,9 +32,12 @@ target_link_libraries(equipment_domain INTERFACE Qt6::Core)
 qt_add_library(equipment_application STATIC
     src/application/AlarmEngine.cpp
     src/application/AlarmEngine.h
+    src/application/AlarmWrite.cpp
+    src/application/AlarmWrite.h
     src/application/IAlarmRepository.h
     src/application/IDeviceTransport.h
     src/application/ITelemetryRepository.h
+    src/application/ITelemetryWriter.h
     src/application/MonitoringService.cpp
     src/application/MonitoringService.h
 )
@@ -47,6 +50,8 @@ target_link_libraries(equipment_application PUBLIC
 )
 
 qt_add_library(equipment_infrastructure STATIC
+    src/infrastructure/AsyncTelemetryWriter.cpp
+    src/infrastructure/AsyncTelemetryWriter.h
     src/infrastructure/SimulatedTransport.cpp
     src/infrastructure/SimulatedTransport.h
     src/infrastructure/SqliteAlarmRepository.cpp
@@ -123,6 +128,15 @@ target_link_libraries(test_sqlite_persistence PRIVATE
     Qt6::Test
 )
 add_test(NAME SqlitePersistence COMMAND test_sqlite_persistence)
+
+qt_add_executable(test_async_telemetry_writer
+    tests/test_async_telemetry_writer.cpp
+)
+target_link_libraries(test_async_telemetry_writer PRIVATE
+    equipment_infrastructure
+    Qt6::Test
+)
+add_test(NAME AsyncTelemetryWriter COMMAND test_async_telemetry_writer)
 
 if(Doxygen_FOUND)
     set(DOXYGEN_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/docs)
