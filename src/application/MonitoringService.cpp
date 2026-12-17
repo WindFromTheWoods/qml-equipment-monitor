@@ -94,7 +94,7 @@ bool MonitoringService::restoreHistory(qsizetype maximumSamples)
     }
     emit historyRestored(samples, totalSampleCount);
 
-    m_currentAlarm = m_alarmRepository->activeAlarm(
+    auto restoredAlarm = m_alarmRepository->activeAlarm(
         m_deviceId,
         m_alarmRule.metricKey,
         &errorMessage);
@@ -103,6 +103,7 @@ bool MonitoringService::restoreHistory(qsizetype maximumSamples)
         return false;
     }
 
+    m_currentAlarm = std::move(restoredAlarm);
     emit alarmChanged();
     return true;
 }
@@ -141,9 +142,9 @@ void MonitoringService::acknowledgeAlarm()
         return;
     }
 
-    m_currentAlarm->state = AlarmState::Acknowledged;
-    persistAlarm(*m_currentAlarm);
-    emit alarmChanged();
+    Alarm alarm = *m_currentAlarm;
+    alarm.state = AlarmState::Acknowledged;
+    persistAlarm(alarm);
 }
 
 void MonitoringService::onTelemetryReceived(const TelemetrySample &sample)
@@ -185,34 +186,39 @@ void MonitoringService::evaluateAlarm(const TelemetrySample &sample)
     if (!evaluatedAlarm.has_value()) {
         if (m_currentAlarm.has_value()
             && m_currentAlarm->metricKey == m_alarmRule.metricKey) {
-            m_currentAlarm->state = AlarmState::Resolved;
-            persistAlarm(*m_currentAlarm);
-            m_currentAlarm.reset();
-            emit alarmChanged();
+            Alarm alarm = *m_currentAlarm;
+            alarm.state = AlarmState::Resolved;
+            persistAlarm(alarm);
         }
         return;
     }
 
     if (!m_currentAlarm.has_value()) {
-        m_currentAlarm = evaluatedAlarm;
-        persistAlarm(*m_currentAlarm);
-        emit alarmChanged();
+        persistAlarm(*evaluatedAlarm);
         return;
     }
 
-    m_currentAlarm->measuredValue = sample.value;
-    m_currentAlarm->threshold = m_alarmRule.threshold;
-    m_currentAlarm->severity = m_alarmRule.severity;
-    persistAlarm(*m_currentAlarm);
-    emit alarmChanged();
+    Alarm alarm = *m_currentAlarm;
+    alarm.measuredValue = sample.value;
+    alarm.threshold = m_alarmRule.threshold;
+    alarm.severity = m_alarmRule.severity;
+    persistAlarm(alarm);
 }
 
 void MonitoringService::persistAlarm(const Alarm &alarm)
 {
     QString errorMessage;
     if (!m_alarmRepository->save(alarm, &errorMessage)) {
-        emit persistenceError(errorMessage);
+        emit persistenceError(errorMessage.isEmpty() ? tr("Could not save alarm.") : errorMessage);
+        return;
     }
+
+    if (alarm.state == AlarmState::Resolved) {
+        m_currentAlarm.reset();
+    } else {
+        m_currentAlarm = alarm;
+    }
+    emit alarmChanged();
 }
 
 } // namespace equipment

@@ -119,6 +119,7 @@ qt_add_executable(test_sqlite_persistence
 )
 target_link_libraries(test_sqlite_persistence PRIVATE
     equipment_infrastructure
+    equipment_presentation
     Qt6::Test
 )
 add_test(NAME SqlitePersistence COMMAND test_sqlite_persistence)

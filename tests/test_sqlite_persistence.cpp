@@ -7,8 +7,10 @@
 #include "infrastructure/SqliteAlarmRepository.h"
 #include "infrastructure/SqliteDatabase.h"
 #include "infrastructure/SqliteTelemetryRepository.h"
+#include "presentation/TelemetryViewModel.h"
 
 #include <QSignalSpy>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -97,7 +99,100 @@ private slots:
 
     /** @brief Verifies that history and alarm state survive a DB restart. */
     void restoresMonitoringStateAfterRestart();
+
+    /** @brief Covers every alarm write operation. */
+    void rejectsFailedAlarmWrites_data();
+
+    /** @brief Checks that failed alarm writes are invisible and retryable. */
+    void rejectsFailedAlarmWrites();
 };
+
+void TestSqlitePersistence::rejectsFailedAlarmWrites_data()
+{
+    QTest::addColumn<bool>("existing");
+    QTest::addColumn<bool>("acknowledge");
+    QTest::addColumn<double>("value");
+    QTest::newRow("create") << false << false << 90.0;
+    QTest::newRow("update") << true << false << 90.0;
+    QTest::newRow("acknowledge") << true << true << 85.0;
+    QTest::newRow("resolve") << true << false << 70.0;
+}
+
+void TestSqlitePersistence::rejectsFailedAlarmWrites()
+{
+    QFETCH(bool, existing);
+    QFETCH(bool, acknowledge);
+    QFETCH(double, value);
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SqliteDatabase database(directory.filePath(QStringLiteral("failure.sqlite")));
+    QString error;
+    QVERIFY2(database.open(&error), qPrintable(error));
+    SqliteTelemetryRepository telemetry(&database);
+    SqliteAlarmRepository alarms(&database);
+    FakeTransport transport;
+    const QUuid deviceId = QUuid::createUuid();
+    const AlarmRule rule = temperatureRule();
+    MonitoringService service(&transport, &telemetry, &alarms, deviceId, rule);
+    TelemetryViewModel viewModel(&service, QStringLiteral("Device"), QStringLiteral("Sensor"));
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    if (existing) {
+        transport.publish(temperatureSample(deviceId, 85.0, now));
+        QVERIFY(service.currentAlarm().has_value());
+    }
+
+    QSignalSpy changes(&service, &MonitoringService::alarmChanged);
+    QSignalSpy errors(&service, &MonitoringService::persistenceError);
+    QSqlQuery query(database.connection());
+    QVERIFY(query.exec(QStringLiteral(
+        "CREATE TEMP TRIGGER reject_alarm BEFORE INSERT ON alarms "
+        "BEGIN SELECT RAISE(ABORT, 'alarm write rejected'); END")));
+    const auto attempt = [&] {
+        if (acknowledge) {
+            viewModel.acknowledgeAlarm();
+        } else {
+            transport.publish(temperatureSample(deviceId, value, now.addSecs(1)));
+        }
+    };
+    attempt();
+    QCOMPARE(errors.count(), 1);
+    QVERIFY(errors.first().first().toString().contains(QStringLiteral("alarm write rejected")));
+    QCOMPARE(changes.count(), 0);
+    QCOMPARE(viewModel.persistenceErrorMessage(), errors.first().first().toString());
+    QCOMPARE(viewModel.alarmActive(), existing);
+    QVERIFY(!viewModel.alarmAcknowledged());
+    viewModel.dismissPersistenceError();
+    QVERIFY(viewModel.persistenceErrorMessage().isEmpty());
+    const auto &current = service.currentAlarm();
+    const auto stored = alarms.activeAlarm(deviceId, rule.metricKey, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(current.has_value(), existing);
+    QCOMPARE(stored.has_value(), existing);
+    if (existing) {
+        QCOMPARE(current->id, stored->id);
+        QCOMPARE(current->state, AlarmState::Active);
+        QCOMPARE(current->state, stored->state);
+        QCOMPARE(current->measuredValue, 85.0);
+        QCOMPARE(current->measuredValue, stored->measuredValue);
+    }
+
+    QVERIFY(query.exec(QStringLiteral("DROP TRIGGER reject_alarm")));
+    attempt();
+    QCOMPARE(errors.count(), 1);
+    QCOMPARE(changes.count(), 1);
+    const auto retried = alarms.activeAlarm(deviceId, rule.metricKey, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(current.has_value(), value > rule.threshold);
+    QCOMPARE(retried.has_value(), current.has_value());
+    if (current) {
+        QCOMPARE(current->id, retried->id);
+        QCOMPARE(current->state, acknowledge ? AlarmState::Acknowledged : AlarmState::Active);
+        QCOMPARE(current->state, retried->state);
+        QCOMPARE(current->measuredValue, value);
+        QCOMPARE(current->measuredValue, retried->measuredValue);
+    }
+}
 
 void TestSqlitePersistence::loadsRecentTelemetryInChronologicalOrder()
 {

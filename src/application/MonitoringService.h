@@ -136,7 +136,7 @@ private:
     void evaluateAlarm(const TelemetrySample &sample);
 
     /**
-     * @brief Persists the supplied alarm and reports repository errors.
+     * @brief Publishes the alarm change only after a successful save.
      * @param alarm Alarm state to persist.
      */
     void persistAlarm(const Alarm &alarm);

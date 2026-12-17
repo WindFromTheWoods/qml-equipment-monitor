@@ -29,6 +29,11 @@ ApplicationWindow {
     readonly property color cyan: "#32d6c9"
     readonly property color warning: "#ffb648"
     readonly property color danger: "#ff5d73"
+    readonly property bool unrecordedExcess: !viewModel.alarmActive
+                                             && viewModel.sampleCount > 0
+                                             && viewModel.currentTemperature > viewModel.alarmThreshold
+    readonly property color alarmColor: viewModel.alarmActive ? danger
+                                        : unrecordedExcess ? warning : "#58d68d"
 
     component MetricCard: Rectangle {
         id: metricCard
@@ -166,6 +171,35 @@ ApplicationWindow {
         }
     }
 
+    footer: Rectangle {
+        visible: root.viewModel.persistenceErrorMessage.length > 0
+        implicitHeight: errorRow.implicitHeight + 20
+        color: "#381d2a"
+        border.color: root.danger
+
+        RowLayout {
+            id: errorRow
+            anchors.fill: parent
+            anchors.margins: 10
+            spacing: 16
+
+            Text {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: root.viewModel.persistenceErrorMessage
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: root.primaryText
+                font.pixelSize: 14
+            }
+
+            Button {
+                text: "Dismiss"
+                onClicked: root.viewModel.dismissPersistenceError()
+            }
+        }
+    }
+
     ScrollView {
         anchors.fill: parent
         contentWidth: availableWidth
@@ -197,7 +231,8 @@ ApplicationWindow {
                            ? root.viewModel.currentTemperature.toFixed(1) + " °C"
                            : "—"
                     caption: "Threshold: " + root.viewModel.alarmThreshold.toFixed(0) + " °C"
-                    accent: root.viewModel.alarmActive ? root.danger : root.cyan
+                    accent: root.unrecordedExcess ? root.warning
+                            : root.viewModel.alarmActive ? root.danger : root.cyan
                 }
 
                 MetricCard {
@@ -211,9 +246,10 @@ ApplicationWindow {
                 MetricCard {
                     Layout.fillWidth: true
                     label: "Status"
-                    value: root.viewModel.alarmActive ? "Alarm" : "Normal"
+                    value: root.unrecordedExcess ? "Above threshold"
+                           : root.viewModel.alarmActive ? "Alarm" : "Normal"
                     caption: root.viewModel.alarmAcknowledged ? "Acknowledged" : "Monitoring active"
-                    accent: root.viewModel.alarmActive ? root.danger : "#58d68d"
+                    accent: root.alarmColor
                 }
             }
 
@@ -395,12 +431,13 @@ ApplicationWindow {
                                     Layout.preferredWidth: 12
                                     Layout.preferredHeight: 12
                                     radius: 6
-                                    color: root.viewModel.alarmActive ? root.danger : "#58d68d"
+                                    color: root.alarmColor
                                 }
 
                                 Text {
-                                    text: root.viewModel.alarmActive ? "ACTIVE ALARM" : "NO ACTIVE ALARMS"
-                                    color: root.viewModel.alarmActive ? root.danger : "#58d68d"
+                                    text: root.unrecordedExcess ? "ABOVE THRESHOLD"
+                                          : root.viewModel.alarmActive ? "ACTIVE ALARM" : "NO ACTIVE ALARMS"
+                                    color: root.alarmColor
                                     font.pixelSize: 12
                                     font.weight: Font.Bold
                                     font.letterSpacing: 0.7
@@ -411,7 +448,9 @@ ApplicationWindow {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: root.viewModel.alarmMessage
+                                text: root.unrecordedExcess
+                                      ? "Temperature exceeds the threshold. No active alarm recorded."
+                                      : root.viewModel.alarmMessage
                                 color: root.primaryText
                                 font.pixelSize: 17
                                 font.weight: Font.Medium
