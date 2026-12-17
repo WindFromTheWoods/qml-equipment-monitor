@@ -86,16 +86,26 @@ qt_add_executable(equipment-monitor
     src/app/main.cpp
 )
 
-set_source_files_properties(
+set(dashboard_qml_files
     src/presentation/qml/Main.qml
-    PROPERTIES QT_RESOURCE_ALIAS Main.qml
+    src/presentation/qml/components/StatusCard.qml
+    src/presentation/qml/components/TemperatureChart.qml
+    src/presentation/qml/components/AlarmPanel.qml
+    src/presentation/qml/components/MonitoringControls.qml
+    src/presentation/qml/theme/Theme.qml
+)
+foreach(qml_file IN LISTS dashboard_qml_files)
+    get_filename_component(qml_name "${qml_file}" NAME)
+    set_source_files_properties("${qml_file}" PROPERTIES QT_RESOURCE_ALIAS "${qml_name}")
+endforeach()
+set_source_files_properties(src/presentation/qml/theme/Theme.qml
+    PROPERTIES QT_QML_SINGLETON_TYPE TRUE
 )
 
 qt_add_qml_module(equipment-monitor
     URI EquipmentMonitor
     VERSION 1.0
-    QML_FILES
-        src/presentation/qml/Main.qml
+    QML_FILES ${dashboard_qml_files}
 )
 
 target_link_libraries(equipment-monitor PRIVATE
