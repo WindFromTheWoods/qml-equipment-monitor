@@ -19,8 +19,21 @@ public:
     /**
      * @brief Creates a repository using an open database wrapper.
      * @param database Non-owning SQLite database pointer.
+     * @param historyStart Earliest timestamp to restore, or invalid for all history.
      */
-    explicit SqliteTelemetryRepository(SqliteDatabase *database);
+    explicit SqliteTelemetryRepository(SqliteDatabase *database, const QDateTime &historyStart = {});
+
+    /**
+     * @brief Deletes the oldest expired samples across all devices and metrics.
+     * @param[in] cutoff Exclusive time boundary, converted to UTC.
+     * @param[in] limit Maximum rows to remove in this batch, must be positive.
+     * @param[out] errorMessage Optional destination for a failure diagnostic.
+     * @return Number of deleted samples, or -1 on failure.
+     */
+    qint64 deleteExpiredBatch(
+        const QDateTime &cutoff,
+        int limit,
+        QString *errorMessage = nullptr);
 
     /** @copydoc ITelemetryRepository::save */
     bool save(
@@ -56,6 +69,7 @@ public:
 
 private:
     SqliteDatabase *m_database; ///< Non-owning database wrapper pointer.
+    QString m_historyStart; ///< Inclusive UTC lower bound for history reads, empty for all rows.
 };
 
 } // namespace equipment

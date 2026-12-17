@@ -17,6 +17,7 @@
 #include "infrastructure/SqliteDatabase.h"
 #include "infrastructure/SqliteTelemetryRepository.h"
 
+#include <QDateTime>
 #include <QList>
 #include <QMutex>
 #include <QMutexLocker>
@@ -180,6 +181,10 @@ public:
             this,
             &TelemetryPersistenceWorker::processAvailable);
         m_flushTimer->start();
+        m_cleanupTimer = new QTimer(this);
+        m_cleanupTimer->setSingleShot(true);
+        connect(m_cleanupTimer, &QTimer::timeout, this, &TelemetryPersistenceWorker::cleanHistory);
+        m_cleanupTimer->start(0);
         return true;
     }
 
@@ -238,6 +243,9 @@ public:
         if (m_flushTimer != nullptr) {
             m_flushTimer->stop();
         }
+        if (m_cleanupTimer != nullptr) {
+            m_cleanupTimer->stop();
+        }
         m_repository.reset();
         m_database.reset();
     }
@@ -281,6 +289,28 @@ signals:
     void batchPersisted(qsizetype sampleCount);
 
 private:
+    /** @brief Deletes one page per event loop turn using a fixed cutoff for the sweep. */
+    void cleanHistory()
+    {
+        constexpr int pageSize = 2'000;
+        if (!m_cleanupCutoff.isValid()) {
+            m_cleanupCutoff = QDateTime::currentDateTimeUtc().addDays(-m_options.retentionDays);
+        }
+
+        QString error;
+        const auto removed = m_repository->deleteExpiredBatch(m_cleanupCutoff, pageSize, &error);
+        if (removed == pageSize) {
+            // Yield to queued writes before continuing a large backlog.
+            m_cleanupTimer->start(1);
+            return;
+        }
+        if (removed < 0) {
+            emit persistenceError(error);
+        }
+        m_cleanupCutoff = {};
+        m_cleanupTimer->start(m_options.cleanupIntervalMs);
+    }
+
     /**
      * @brief Persists one batch.
      *
@@ -318,6 +348,8 @@ private:
     std::unique_ptr<SqliteDatabase> m_database; ///< Worker-thread DB owner.
     std::unique_ptr<SqliteTelemetryRepository> m_repository; ///< Worker-thread repository.
     QTimer *m_flushTimer{nullptr}; ///< Periodic partial-batch timer.
+    QTimer *m_cleanupTimer{nullptr}; ///< Worker-local history cleanup timer.
+    QDateTime m_cleanupCutoff; ///< UTC boundary shared by all pages in a sweep.
 };
 
 /**
@@ -407,6 +439,14 @@ bool AsyncTelemetryWriter::start(QString *errorMessage)
     }
     if (m_started.load()) {
         return true;
+    }
+
+    if (m_options.retentionDays <= 0 || m_options.retentionDays > 36'500
+        || m_options.cleanupIntervalMs <= 0) {
+        if (errorMessage != nullptr) {
+            *errorMessage = QStringLiteral("Invalid telemetry retention period or cleanup interval.");
+        }
+        return false;
     }
 
     bool initialized = false;

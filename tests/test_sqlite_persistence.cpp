@@ -96,6 +96,9 @@ class TestSqlitePersistence final : public QObject {
     Q_OBJECT
 
 private slots:
+    /** @brief Checks migration of an existing database and preservation of its samples. */
+    void upgradesTelemetryHistoryIndex();
+
     /** @brief Verifies limited history order and total sample counting. */
     void loadsRecentTelemetryInChronologicalOrder();
 
@@ -111,6 +114,37 @@ private slots:
     /** @brief Exercises ordered alarm writes while SQLite is busy and at shutdown. */
     void queuesAlarmTransitionsUnderWriteLock();
 };
+
+void TestSqlitePersistence::upgradesTelemetryHistoryIndex()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath(QStringLiteral("upgrade.sqlite"));
+    QString error;
+    const auto device = QUuid::createUuid();
+    {
+        SqliteDatabase database(path);
+        QVERIFY2(database.open(&error), qPrintable(error));
+        QSqlQuery query(database.connection());
+        // Recreate the version 1 layout in this temporary database.
+        QVERIFY(query.exec(QStringLiteral("DROP INDEX idx_telemetry_time")));
+        QVERIFY(query.exec(QStringLiteral("DELETE FROM schema_migrations WHERE version = 2")));
+        SqliteTelemetryRepository telemetry(&database);
+        QVERIFY(telemetry.save(temperatureSample(device, 75.0, QDateTime::currentDateTimeUtc())));
+    }
+
+    SqliteDatabase database(path);
+    QVERIFY2(database.open(&error), qPrintable(error));
+    QSqlQuery query(database.connection());
+    QVERIFY(query.exec(QStringLiteral("SELECT MAX(version) FROM schema_migrations")));
+    QVERIFY(query.next());
+    QCOMPARE(query.value(0).toInt(), 2);
+    QVERIFY(query.exec(QStringLiteral("PRAGMA index_info(idx_telemetry_time)")));
+    QVERIFY(query.next());
+    QCOMPARE(query.value(2).toString(), QStringLiteral("timestamp_utc"));
+    SqliteTelemetryRepository telemetry(&database);
+    QCOMPARE(telemetry.sampleCount(device, QStringLiteral("temperature")), 1);
+}
 
 void TestSqlitePersistence::rejectsFailedAlarmWrites_data()
 {
@@ -316,9 +350,7 @@ void TestSqlitePersistence::restoresMonitoringStateAfterRestart()
     const QString databasePath = temporaryDirectory.filePath(
         QStringLiteral("restart.sqlite"));
     const QUuid deviceId = QUuid::createUuid();
-    const QDateTime baseTime = QDateTime::fromString(
-        QStringLiteral("2026-01-01T12:00:00.000Z"),
-        Qt::ISODateWithMs);
+    const QDateTime baseTime = QDateTime::currentDateTimeUtc().addSecs(-3);
 
     {
         SqliteDatabase database(databasePath);

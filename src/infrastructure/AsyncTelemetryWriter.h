@@ -26,12 +26,14 @@ class TelemetryBatchQueue;
 class TelemetryPersistenceWorker;
 
 /**
- * @brief Configures asynchronous batching, and queue capacity.
+ * @brief Configures asynchronous batching, queue capacity, and retention.
  */
 struct AsyncTelemetryWriterOptions {
     qsizetype batchSize{128}; ///< Maximum samples written per transaction.
     qsizetype maximumQueueSize{10'000}; ///< Capacity of each independent sample and alarm queue.
     int flushIntervalMs{250}; ///< Maximum delay before a partial batch is written.
+    int retentionDays{30}; ///< Rolling UTC history window in days.
+    int cleanupIntervalMs{3'600'000}; ///< Delay between completed cleanup sweeps.
 };
 
 /**
@@ -49,8 +51,8 @@ public:
      * @brief Creates a stopped asynchronous SQLite writer.
      *
      * @param[in] databasePath SQLite file shared with read-side repositories.
-     * @param[in] options Queue and batching settings; invalid
-     * non-positive values are normalized to safe defaults.
+     * @param[in] options Queue, batching, and retention settings. Invalid
+     * retention periods and cleanup intervals cause start() to fail.
      * @param[in] parent Parent object that owns this instance; may be nullptr.
      */
     explicit AsyncTelemetryWriter(

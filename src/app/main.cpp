@@ -11,6 +11,8 @@
 #include "infrastructure/SqliteTelemetryRepository.h"
 #include "presentation/TelemetryViewModel.h"
 
+#include <QCommandLineParser>
+#include <QDateTime>
 #include <QDebug>
 #include <QDir>
 #include <QGuiApplication>
@@ -32,6 +34,22 @@ int main(int argc, char *argv[])
     QGuiApplication::setApplicationName(QStringLiteral("Equipment Monitor"));
     QGuiApplication::setOrganizationName(QStringLiteral("Equipment Monitor"));
 
+    QCommandLineParser parser;
+    parser.addHelpOption();
+    const QCommandLineOption retentionOption(
+        QStringLiteral("retention-days"),
+        QStringLiteral("Keep telemetry for 1 to 36500 days (default 30)."),
+        QStringLiteral("days"),
+        QStringLiteral("30"));
+    parser.addOption(retentionOption);
+    parser.process(application);
+    bool validDays = false;
+    const int retentionDays = parser.value(retentionOption).toInt(&validDays);
+    if (!validDays || retentionDays < 1 || retentionDays > 36'500) {
+        qCritical() << "--retention-days requires an integer from 1 to 36500.";
+        return EXIT_FAILURE;
+    }
+
     qRegisterMetaType<equipment::TelemetrySample>();
     qRegisterMetaType<equipment::DeviceStatus>();
 
@@ -47,7 +65,6 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 
-    equipment::SqliteTelemetryRepository telemetryRepository(&database);
     equipment::SqliteAlarmRepository alarmRepository(&database);
     equipment::AsyncTelemetryWriter telemetryWriter(
         databasePath,
@@ -55,12 +72,16 @@ int main(int argc, char *argv[])
             .batchSize = 128,
             .maximumQueueSize = 10'000,
             .flushIntervalMs = 250,
+            .retentionDays = retentionDays,
         });
     if (!telemetryWriter.start(&databaseError)) {
         qCritical().noquote() << databaseError;
         return EXIT_FAILURE;
     }
 
+    // History restoration can run before the worker finishes its first sweep.
+    equipment::SqliteTelemetryRepository telemetryRepository(
+        &database, QDateTime::currentDateTimeUtc().addDays(-retentionDays));
     equipment::SimulatedTransport transport;
     equipment::MonitoringService monitoringService(
         &transport,

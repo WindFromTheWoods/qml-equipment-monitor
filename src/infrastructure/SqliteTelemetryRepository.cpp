@@ -13,10 +13,46 @@
 
 namespace equipment {
 
-SqliteTelemetryRepository::SqliteTelemetryRepository(SqliteDatabase *database)
+SqliteTelemetryRepository::SqliteTelemetryRepository(
+    SqliteDatabase *database, const QDateTime &historyStart)
     : m_database(database)
+    , m_historyStart(historyStart.isValid()
+              ? historyStart.toUTC().toString(Qt::ISODateWithMs)
+              : QStringLiteral(""))
 {
     Q_ASSERT(m_database != nullptr);
+}
+
+qint64 SqliteTelemetryRepository::deleteExpiredBatch(
+    const QDateTime &cutoff,
+    int limit,
+    QString *errorMessage)
+{
+    if (errorMessage != nullptr) {
+        errorMessage->clear();
+    }
+    if (!cutoff.isValid() || limit <= 0) {
+        if (errorMessage != nullptr) {
+            *errorMessage = QStringLiteral("Invalid telemetry retention cutoff or batch size.");
+        }
+        return -1;
+    }
+
+    QSqlQuery query(m_database->connection());
+    query.prepare(QStringLiteral(
+        "DELETE FROM telemetry_samples WHERE id IN ("
+        "SELECT id FROM telemetry_samples WHERE timestamp_utc < :cutoff "
+        "ORDER BY timestamp_utc, id LIMIT :batch_size)"));
+    query.bindValue(QStringLiteral(":cutoff"), cutoff.toUTC().toString(Qt::ISODateWithMs));
+    query.bindValue(QStringLiteral(":batch_size"), limit);
+    if (!query.exec()) {
+        if (errorMessage != nullptr) {
+            *errorMessage = QStringLiteral("Cannot delete expired telemetry: %1")
+                                .arg(query.lastError().text());
+        }
+        return -1;
+    }
+    return query.numRowsAffected();
 }
 
 bool SqliteTelemetryRepository::save(
@@ -107,7 +143,9 @@ QList<TelemetrySample> SqliteTelemetryRepository::recentSamples(
         "SELECT device_id, metric_key, value, unit, timestamp_utc "
         "FROM telemetry_samples "
         "WHERE device_id = :device_id AND metric_key = :metric_key "
+        "AND timestamp_utc >= :history_start "
         "ORDER BY timestamp_utc DESC, id DESC LIMIT :limit"));
+    query.bindValue(QStringLiteral(":history_start"), m_historyStart);
     query.bindValue(
         QStringLiteral(":device_id"),
         deviceId.toString(QUuid::WithoutBraces));
@@ -150,7 +188,9 @@ qint64 SqliteTelemetryRepository::sampleCount(
     QSqlQuery query(m_database->connection());
     query.prepare(QStringLiteral(
         "SELECT COUNT(*) FROM telemetry_samples "
-        "WHERE device_id = :device_id AND metric_key = :metric_key"));
+        "WHERE device_id = :device_id AND metric_key = :metric_key "
+        "AND timestamp_utc >= :history_start"));
+    query.bindValue(QStringLiteral(":history_start"), m_historyStart);
     query.bindValue(
         QStringLiteral(":device_id"),
         deviceId.toString(QUuid::WithoutBraces));

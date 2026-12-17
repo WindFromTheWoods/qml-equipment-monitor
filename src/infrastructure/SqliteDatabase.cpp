@@ -145,19 +145,7 @@ bool SqliteDatabase::migrate(QString *errorMessage)
 
     const int currentVersion = query.value(0).toInt();
     query.finish();
-    if (currentVersion >= 1) {
-        return true;
-    }
-
-    if (!m_database.transaction()) {
-        if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("Cannot start schema migration: %1")
-                                .arg(m_database.lastError().text());
-        }
-        return false;
-    }
-
-    const QStringList migrationStatements{
+    const QStringList initialSchema{
         QStringLiteral(
             "CREATE TABLE telemetry_samples ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, "
@@ -184,36 +172,56 @@ bool SqliteDatabase::migrate(QString *errorMessage)
             "ON alarms(device_id, metric_key, state, raised_at_utc DESC)"),
     };
 
-    for (const QString &statement : migrationStatements) {
-        if (!query.exec(statement)) {
+    const QStringList retentionIndex{
+        QStringLiteral("CREATE INDEX idx_telemetry_time ON telemetry_samples(timestamp_utc)"),
+    };
+
+    const QList<QStringList> migrations{initialSchema, retentionIndex};
+    if (currentVersion >= migrations.size()) {
+        return true;
+    }
+
+    if (!m_database.transaction()) {
+        if (errorMessage != nullptr) {
+            *errorMessage = QStringLiteral("Cannot start schema migration: %1")
+                                .arg(m_database.lastError().text());
+        }
+        return false;
+    }
+
+    for (int version = qMax(0, currentVersion) + 1; version <= migrations.size(); ++version) {
+        for (const QString &statement : migrations.at(version - 1)) {
+            if (!query.exec(statement)) {
+                m_database.rollback();
+                if (errorMessage != nullptr) {
+                    *errorMessage = QStringLiteral("Cannot apply schema migration %1: %2")
+                                        .arg(version).arg(query.lastError().text());
+                }
+                return false;
+            }
+        }
+
+        query.prepare(QStringLiteral(
+            "INSERT INTO schema_migrations(version, applied_at_utc) "
+            "VALUES(:version, :applied_at_utc)"));
+        query.bindValue(QStringLiteral(":version"), version);
+        query.bindValue(
+            QStringLiteral(":applied_at_utc"),
+            QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+        if (!query.exec()) {
             m_database.rollback();
             if (errorMessage != nullptr) {
-                *errorMessage = QStringLiteral("Cannot apply schema migration 1: %1")
-                                    .arg(query.lastError().text());
+                *errorMessage = QStringLiteral("Cannot record schema migration %1: %2")
+                                    .arg(version).arg(query.lastError().text());
             }
             return false;
         }
     }
 
-    query.prepare(QStringLiteral(
-        "INSERT INTO schema_migrations(version, applied_at_utc) "
-        "VALUES(1, :applied_at_utc)"));
-    query.bindValue(
-        QStringLiteral(":applied_at_utc"),
-        QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
-    if (!query.exec()) {
-        m_database.rollback();
-        if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("Cannot record schema migration 1: %1")
-                                .arg(query.lastError().text());
-        }
-        return false;
-    }
-
     if (!m_database.commit()) {
         m_database.rollback();
         if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("Cannot commit schema migration 1: %1")
+            *errorMessage = QStringLiteral("Cannot commit schema migrations: %1")
                                 .arg(m_database.lastError().text());
         }
         return false;

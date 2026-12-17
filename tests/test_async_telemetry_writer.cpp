@@ -52,12 +52,18 @@ namespace equipment {
 }
 
 /**
- * @brief Verifies bounded queues and batch writes under load.
+ * @brief Verifies bounded queues, batch writes, and retention under load.
  */
 class TestAsyncTelemetryWriter final : public QObject {
     Q_OBJECT
 
 private slots:
+    /** @brief Checks bounded expiry across devices and the exact UTC boundary. */
+    void deletesOnlyExpiredTelemetry();
+
+    /** @brief Checks startup expiry and periodic retries without incoming telemetry. */
+    void expiresIdleHistoryAndRetriesFailures();
+
     /** @brief Verifies backpressure and acknowledgement targeting under contention. */
     void boundsAlarmQueueAndIgnoresStaleAcknowledgement();
 
@@ -70,6 +76,99 @@ private slots:
     /** @brief Verifies batched persistence under load. */
     void persistsLargeLoad();
 };
+
+void TestAsyncTelemetryWriter::deletesOnlyExpiredTelemetry()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    SqliteDatabase database(directory.filePath(QStringLiteral("cutoff.sqlite")));
+    QString error;
+    QVERIFY2(database.open(&error), qPrintable(error));
+    SqliteTelemetryRepository telemetry(&database);
+    SqliteAlarmRepository alarms(&database);
+    const auto cutoff = QDateTime::currentDateTimeUtc().addDays(-3);
+    const auto other = QUuid::createUuid();
+    const QString pressure = QStringLiteral("pressure");
+    Alarm alarm;
+    alarm.id = QUuid::createUuid();
+    alarm.deviceId = QUuid::createUuid();
+    alarm.metricKey = QStringLiteral("temperature");
+    alarm.raisedAt = cutoff.addDays(-1);
+    QVERIFY2(alarms.save(alarm, &error), qPrintable(error));
+    QVERIFY2(telemetry.saveBatch({
+        telemetrySample(alarm.deviceId, alarm.metricKey, 85, cutoff.addMSecs(-1)),
+        telemetrySample(alarm.deviceId, alarm.metricKey, 75, cutoff),
+        telemetrySample(other, pressure, 10, cutoff.addDays(-1)),
+        telemetrySample(other, pressure, 11, cutoff.addMSecs(1)),
+    }, &error), qPrintable(error));
+
+    SqliteTelemetryRepository history(&database, cutoff);
+    QCOMPARE(history.sampleCount(alarm.deviceId, alarm.metricKey), 1);
+    const auto restored = history.recentSamples(alarm.deviceId, alarm.metricKey, 10);
+    QCOMPARE(restored.size(), 1);
+    QCOMPARE(restored.first().timestamp, cutoff);
+    QCOMPARE(telemetry.sampleCount(alarm.deviceId, alarm.metricKey), 2);
+
+    QCOMPARE(telemetry.deleteExpiredBatch({}, 10, &error), -1);
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(telemetry.deleteExpiredBatch(cutoff, 0, &error), -1);
+    QVERIFY(!error.isEmpty());
+    const auto offsetCutoff = cutoff.toOffsetFromUtc(7200);
+    QCOMPARE(telemetry.deleteExpiredBatch(offsetCutoff, 1, &error), 1);
+    QCOMPARE(telemetry.deleteExpiredBatch(offsetCutoff, 10, &error), 1);
+    QCOMPARE(telemetry.deleteExpiredBatch(offsetCutoff, 10, &error), 0);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const auto temperatures = telemetry.recentSamples(alarm.deviceId, alarm.metricKey, 10, &error);
+    QCOMPARE(temperatures.size(), 1);
+    QCOMPARE(temperatures.first().timestamp, cutoff);
+    const auto pressures = telemetry.recentSamples(other, pressure, 10, &error);
+    QCOMPARE(pressures.size(), 1);
+    QCOMPARE(pressures.first().timestamp, cutoff.addMSecs(1));
+    const auto current = alarms.activeAlarm(alarm.deviceId, alarm.metricKey, &error);
+    QVERIFY2(current.has_value(), qPrintable(error));
+    QCOMPARE(current->id, alarm.id);
+}
+
+void TestAsyncTelemetryWriter::expiresIdleHistoryAndRetriesFailures()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath(QStringLiteral("idle.sqlite"));
+    SqliteDatabase database(path);
+    QString error;
+    QVERIFY2(database.open(&error), qPrintable(error));
+    SqliteTelemetryRepository telemetry(&database);
+    const auto deviceId = QUuid::createUuid();
+    const QString metric = QStringLiteral("temperature");
+    const auto now = QDateTime::currentDateTimeUtc();
+    const auto expired = telemetrySample(deviceId, metric, 74, now.addDays(-4));
+    const auto recent = telemetrySample(deviceId, metric, 75, now.addDays(-2));
+    QList<TelemetrySample> backlog(4'001, expired);
+    backlog.append(recent);
+    QVERIFY2(telemetry.saveBatch(backlog, &error), qPrintable(error));
+    {
+        AsyncTelemetryWriter writer(path, {.retentionDays = 3, .cleanupIntervalMs = 60'000});
+        QVERIFY2(writer.start(&error), qPrintable(error));
+        QTRY_COMPARE_WITH_TIMEOUT(telemetry.sampleCount(deviceId, metric, &error), 1, 2'000);
+    }
+
+    AsyncTelemetryWriter writer(path, {.retentionDays = 3, .cleanupIntervalMs = 50});
+    QSignalSpy errors(&writer, &ITelemetryWriter::persistenceError);
+    QVERIFY2(writer.start(&error), qPrintable(error));
+    QSqlQuery query(database.connection());
+    QVERIFY(query.exec(QStringLiteral(
+        "CREATE TRIGGER reject_cleanup BEFORE DELETE ON telemetry_samples "
+        "BEGIN SELECT RAISE(ABORT, 'cleanup rejected'); END")));
+    QVERIFY2(telemetry.save(expired, &error), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(!errors.isEmpty(), 2'000);
+    QVERIFY(errors.first().first().toString().contains(QStringLiteral("cleanup rejected")));
+    QCOMPARE(telemetry.sampleCount(deviceId, metric, &error), 2);
+    QVERIFY(query.exec(QStringLiteral("DROP TRIGGER reject_cleanup")));
+    QTRY_COMPARE_WITH_TIMEOUT(telemetry.sampleCount(deviceId, metric, &error), 1, 2'000);
+    const auto samples = telemetry.recentSamples(deviceId, metric, 10, &error);
+    QCOMPARE(samples.size(), 1);
+    QCOMPARE(samples.first().timestamp, recent.timestamp);
+}
 
 void TestAsyncTelemetryWriter::boundsAlarmQueueAndIgnoresStaleAcknowledgement()
 {
@@ -128,9 +227,7 @@ void TestAsyncTelemetryWriter::rejectsSamplesBeyondQueueCapacity()
     QSignalSpy persistenceErrors(&writer, &ITelemetryWriter::persistenceError);
 
     const QUuid deviceId = QUuid::createUuid();
-    const QDateTime baseTime = QDateTime::fromString(
-        QStringLiteral("2026-01-01T12:00:00.000Z"),
-        Qt::ISODateWithMs);
+    const QDateTime baseTime = QDateTime::currentDateTimeUtc().addSecs(-10);
     for (int index = 0; index < 10; ++index) {
         QVERIFY(writer.enqueue(telemetrySample(
             deviceId,
@@ -220,9 +317,7 @@ void TestAsyncTelemetryWriter::persistsLargeLoad()
     QSignalSpy persistedBatches(&writer, &AsyncTelemetryWriter::batchPersisted);
 
     const QUuid deviceId = QUuid::createUuid();
-    const QDateTime baseTime = QDateTime::fromString(
-        QStringLiteral("2026-01-01T12:00:00.000Z"),
-        Qt::ISODateWithMs);
+    const QDateTime baseTime = QDateTime::currentDateTimeUtc().addSecs(-10);
     constexpr int sampleCount = 5'000;
     for (int index = 0; index < sampleCount; ++index) {
         const QString metricKey = index % 2 == 0
