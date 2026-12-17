@@ -4,11 +4,15 @@
  */
 
 #include "application/MonitoringService.h"
+#include "infrastructure/AsyncTelemetryWriter.h"
 #include "infrastructure/SqliteAlarmRepository.h"
 #include "infrastructure/SqliteDatabase.h"
 #include "infrastructure/SqliteTelemetryRepository.h"
+#include "presentation/TelemetryViewModel.h"
 
+#include <QElapsedTimer>
 #include <QSignalSpy>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -92,12 +96,212 @@ class TestSqlitePersistence final : public QObject {
     Q_OBJECT
 
 private slots:
+    /** @brief Checks migration of an existing database and preservation of its samples. */
+    void upgradesTelemetryHistoryIndex();
+
     /** @brief Verifies limited history order and total sample counting. */
     void loadsRecentTelemetryInChronologicalOrder();
 
     /** @brief Verifies that history and alarm state survive a DB restart. */
     void restoresMonitoringStateAfterRestart();
+
+    /** @brief Covers every alarm write operation. */
+    void rejectsFailedAlarmWrites_data();
+
+    /** @brief Checks that failed alarm writes are invisible and retryable. */
+    void rejectsFailedAlarmWrites();
+
+    /** @brief Exercises ordered alarm writes while SQLite is busy and at shutdown. */
+    void queuesAlarmTransitionsUnderWriteLock();
 };
+
+void TestSqlitePersistence::upgradesTelemetryHistoryIndex()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath(QStringLiteral("upgrade.sqlite"));
+    QString error;
+    const auto device = QUuid::createUuid();
+    {
+        SqliteDatabase database(path);
+        QVERIFY2(database.open(&error), qPrintable(error));
+        QSqlQuery query(database.connection());
+        // Recreate the version 1 layout in this temporary database.
+        QVERIFY(query.exec(QStringLiteral("DROP INDEX idx_telemetry_time")));
+        QVERIFY(query.exec(QStringLiteral("DELETE FROM schema_migrations WHERE version = 2")));
+        SqliteTelemetryRepository telemetry(&database);
+        QVERIFY(telemetry.save(temperatureSample(device, 75.0, QDateTime::currentDateTimeUtc())));
+    }
+
+    SqliteDatabase database(path);
+    QVERIFY2(database.open(&error), qPrintable(error));
+    QSqlQuery query(database.connection());
+    QVERIFY(query.exec(QStringLiteral("SELECT MAX(version) FROM schema_migrations")));
+    QVERIFY(query.next());
+    QCOMPARE(query.value(0).toInt(), 2);
+    QVERIFY(query.exec(QStringLiteral("PRAGMA index_info(idx_telemetry_time)")));
+    QVERIFY(query.next());
+    QCOMPARE(query.value(2).toString(), QStringLiteral("timestamp_utc"));
+    SqliteTelemetryRepository telemetry(&database);
+    QCOMPARE(telemetry.sampleCount(device, QStringLiteral("temperature")), 1);
+}
+
+void TestSqlitePersistence::rejectsFailedAlarmWrites_data()
+{
+    QTest::addColumn<bool>("existing");
+    QTest::addColumn<bool>("acknowledge");
+    QTest::addColumn<double>("value");
+    QTest::newRow("create") << false << false << 90.0;
+    QTest::newRow("update") << true << false << 90.0;
+    QTest::newRow("acknowledge") << true << true << 85.0;
+    QTest::newRow("resolve") << true << false << 70.0;
+}
+
+void TestSqlitePersistence::rejectsFailedAlarmWrites()
+{
+    QFETCH(bool, existing);
+    QFETCH(bool, acknowledge);
+    QFETCH(double, value);
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString databasePath = directory.filePath(QStringLiteral("failure.sqlite"));
+    SqliteDatabase database(databasePath);
+    QString error;
+    QVERIFY2(database.open(&error), qPrintable(error));
+    SqliteTelemetryRepository telemetry(&database);
+    SqliteAlarmRepository alarms(&database);
+    AsyncTelemetryWriter writer(databasePath);
+    QVERIFY2(writer.start(&error), qPrintable(error));
+    FakeTransport transport;
+    const QUuid deviceId = QUuid::createUuid();
+    const AlarmRule rule = temperatureRule();
+    MonitoringService service(&transport, &writer, &telemetry, &alarms, deviceId, rule);
+    TelemetryViewModel viewModel(&service, QStringLiteral("Device"), QStringLiteral("Sensor"));
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    if (existing) {
+        transport.publish(temperatureSample(deviceId, 85.0, now));
+        QTRY_VERIFY(service.currentAlarm().has_value());
+    }
+
+    QSignalSpy changes(&service, &MonitoringService::alarmChanged);
+    QSignalSpy errors(&service, &MonitoringService::persistenceError);
+    QSqlQuery query(database.connection());
+    QVERIFY(query.exec(QStringLiteral(
+        "CREATE TRIGGER reject_alarm BEFORE INSERT ON alarms "
+        "BEGIN SELECT RAISE(ABORT, 'alarm write rejected'); END")));
+    const auto attempt = [&] {
+        if (acknowledge) {
+            viewModel.acknowledgeAlarm();
+        } else {
+            transport.publish(temperatureSample(deviceId, value, now.addSecs(1)));
+        }
+    };
+    attempt();
+    QTRY_COMPARE(errors.count(), 1);
+    QVERIFY(errors.first().first().toString().contains(QStringLiteral("alarm write rejected")));
+    QCOMPARE(changes.count(), 0);
+    QCOMPARE(viewModel.persistenceErrorMessage(), errors.first().first().toString());
+    QCOMPARE(viewModel.alarmActive(), existing);
+    QVERIFY(!viewModel.alarmAcknowledged());
+    viewModel.dismissPersistenceError();
+    QVERIFY(viewModel.persistenceErrorMessage().isEmpty());
+    const auto &current = service.currentAlarm();
+    const auto stored = alarms.activeAlarm(deviceId, rule.metricKey, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(current.has_value(), existing);
+    QCOMPARE(stored.has_value(), existing);
+    if (existing) {
+        QCOMPARE(current->id, stored->id);
+        QCOMPARE(current->state, AlarmState::Active);
+        QCOMPARE(current->state, stored->state);
+        QCOMPARE(current->measuredValue, 85.0);
+        QCOMPARE(current->measuredValue, stored->measuredValue);
+    }
+
+    QVERIFY(query.exec(QStringLiteral("DROP TRIGGER reject_alarm")));
+    attempt();
+    QTRY_COMPARE(changes.count(), 1);
+    QCOMPARE(errors.count(), 1);
+    const auto retried = alarms.activeAlarm(deviceId, rule.metricKey, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(current.has_value(), value > rule.threshold);
+    QCOMPARE(retried.has_value(), current.has_value());
+    if (current) {
+        QCOMPARE(current->id, retried->id);
+        QCOMPARE(current->state, acknowledge ? AlarmState::Acknowledged : AlarmState::Active);
+        QCOMPARE(current->state, retried->state);
+        QCOMPARE(current->measuredValue, value);
+        QCOMPARE(current->measuredValue, retried->measuredValue);
+    }
+}
+
+void TestSqlitePersistence::queuesAlarmTransitionsUnderWriteLock()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString path = directory.filePath(QStringLiteral("queued.sqlite"));
+    SqliteDatabase database(path);
+    QString error;
+    QVERIFY2(database.open(&error), qPrintable(error));
+    SqliteTelemetryRepository telemetry(&database);
+    SqliteAlarmRepository alarms(&database);
+    const QUuid deviceId = QUuid::createUuid();
+    const AlarmRule rule = temperatureRule();
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    {
+        AsyncTelemetryWriter writer(path, {.batchSize = 1});
+        QVERIFY2(writer.start(&error), qPrintable(error));
+        FakeTransport transport;
+        MonitoringService service(&transport, &writer, &telemetry, &alarms, deviceId, rule);
+        QSignalSpy changes(&service, &MonitoringService::alarmChanged);
+        QSignalSpy errors(&service, &MonitoringService::persistenceError);
+        QSqlQuery query(database.connection());
+        QVERIFY(query.exec(QStringLiteral(
+            "CREATE TRIGGER reject_ack BEFORE INSERT ON alarms WHEN NEW.state = %1 "
+            "BEGIN SELECT RAISE(ABORT, 'ack rejected'); END")
+                .arg(static_cast<int>(AlarmState::Acknowledged))));
+
+        // The producer must return before this connection releases its write lock.
+        QVERIFY(query.exec(QStringLiteral("BEGIN IMMEDIATE")));
+        QElapsedTimer timer;
+        timer.start();
+        transport.publish(temperatureSample(deviceId, 85.0, now));
+        transport.publish(temperatureSample(deviceId, 90.0, now.addSecs(1)));
+        transport.publish(temperatureSample(deviceId, 70.0, now.addSecs(2)));
+        transport.publish(temperatureSample(deviceId, 87.0, now.addSecs(3)));
+        const auto elapsed = timer.elapsed();
+        QVERIFY(query.exec(QStringLiteral("COMMIT")));
+        QVERIFY(elapsed < 1000);
+        QCOMPARE(changes.count(), 0);
+        QTRY_COMPARE(changes.count(), 4);
+        QVERIFY(service.currentAlarm().has_value());
+        const QUuid id = service.currentAlarm()->id;
+        QCOMPARE(service.currentAlarm()->measuredValue, 87.0);
+        QCOMPARE(errors.count(), 0);
+
+        service.acknowledgeAlarm();
+        transport.publish(temperatureSample(deviceId, 92.0, now.addSecs(4)));
+        QTRY_COMPARE(changes.count(), 5);
+        QCOMPARE(errors.count(), 1);
+        QVERIFY(errors.first().first().toString().contains(QStringLiteral("ack rejected")));
+        QVERIFY(service.currentAlarm().has_value());
+        QCOMPARE(service.currentAlarm()->id, id);
+        QCOMPARE(service.currentAlarm()->state, AlarmState::Active);
+        QCOMPARE(service.currentAlarm()->measuredValue, 92.0);
+
+        // Destroy the service and writer without pumping events or flushing explicitly.
+        transport.publish(temperatureSample(deviceId, 65.0, now.addSecs(5)));
+    }
+    QVERIFY(!alarms.activeAlarm(deviceId, rule.metricKey, &error).has_value());
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(telemetry.sampleCount(deviceId, rule.metricKey, &error), 6);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QSqlQuery query(database.connection());
+    QVERIFY(query.exec(QStringLiteral("SELECT COUNT(*) FROM alarms")));
+    QVERIFY(query.next());
+    QCOMPARE(query.value(0).toInt(), 2);
+}
 
 void TestSqlitePersistence::loadsRecentTelemetryInChronologicalOrder()
 {
@@ -146,9 +350,7 @@ void TestSqlitePersistence::restoresMonitoringStateAfterRestart()
     const QString databasePath = temporaryDirectory.filePath(
         QStringLiteral("restart.sqlite"));
     const QUuid deviceId = QUuid::createUuid();
-    const QDateTime baseTime = QDateTime::fromString(
-        QStringLiteral("2026-01-01T12:00:00.000Z"),
-        Qt::ISODateWithMs);
+    const QDateTime baseTime = QDateTime::currentDateTimeUtc().addSecs(-3);
 
     {
         SqliteDatabase database(databasePath);
@@ -156,9 +358,12 @@ void TestSqlitePersistence::restoresMonitoringStateAfterRestart()
         QVERIFY2(database.open(&errorMessage), qPrintable(errorMessage));
         SqliteTelemetryRepository telemetryRepository(&database);
         SqliteAlarmRepository alarmRepository(&database);
+        AsyncTelemetryWriter telemetryWriter(databasePath);
+        QVERIFY2(telemetryWriter.start(&errorMessage), qPrintable(errorMessage));
         FakeTransport transport;
         MonitoringService service(
             &transport,
+            &telemetryWriter,
             &telemetryRepository,
             &alarmRepository,
             deviceId,
@@ -167,11 +372,11 @@ void TestSqlitePersistence::restoresMonitoringStateAfterRestart()
 
         transport.publish(temperatureSample(deviceId, 72.0, baseTime));
         transport.publish(temperatureSample(deviceId, 85.0, baseTime.addSecs(1)));
-        QVERIFY(service.currentAlarm().has_value());
+        QTRY_VERIFY(service.currentAlarm().has_value());
         QCOMPARE(service.currentAlarm()->state, AlarmState::Active);
 
         service.acknowledgeAlarm();
-        QCOMPARE(service.currentAlarm()->state, AlarmState::Acknowledged);
+        QTRY_COMPARE(service.currentAlarm()->state, AlarmState::Acknowledged);
         QCOMPARE(persistenceErrors.count(), 0);
     }
 
@@ -181,9 +386,12 @@ void TestSqlitePersistence::restoresMonitoringStateAfterRestart()
         QVERIFY2(database.open(&errorMessage), qPrintable(errorMessage));
         SqliteTelemetryRepository telemetryRepository(&database);
         SqliteAlarmRepository alarmRepository(&database);
+        AsyncTelemetryWriter telemetryWriter(databasePath);
+        QVERIFY2(telemetryWriter.start(&errorMessage), qPrintable(errorMessage));
         FakeTransport transport;
         MonitoringService service(
             &transport,
+            &telemetryWriter,
             &telemetryRepository,
             &alarmRepository,
             deviceId,
@@ -211,7 +419,7 @@ void TestSqlitePersistence::restoresMonitoringStateAfterRestart()
         QCOMPARE(service.currentAlarm()->state, AlarmState::Acknowledged);
 
         transport.publish(temperatureSample(deviceId, 70.0, baseTime.addSecs(2)));
-        QVERIFY(!service.currentAlarm().has_value());
+        QTRY_VERIFY(!service.currentAlarm().has_value());
         QVERIFY(!alarmRepository.activeAlarm(
             deviceId,
             QStringLiteral("temperature"),

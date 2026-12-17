@@ -49,6 +49,11 @@ TelemetryViewModel::TelemetryViewModel(
         &MonitoringService::alarmChanged,
         this,
         &TelemetryViewModel::alarmChanged);
+    connect(
+        m_monitoringService,
+        &MonitoringService::persistenceError,
+        this,
+        &TelemetryViewModel::setPersistenceErrorMessage);
 }
 
 QString TelemetryViewModel::deviceName() const
@@ -160,6 +165,26 @@ void TelemetryViewModel::stopMonitoring()
 void TelemetryViewModel::acknowledgeAlarm()
 {
     m_monitoringService->acknowledgeAlarm();
+}
+
+QString TelemetryViewModel::persistenceErrorMessage() const
+{
+    return m_persistenceErrorMessage;
+}
+
+void TelemetryViewModel::dismissPersistenceError()
+{
+    setPersistenceErrorMessage({});
+}
+
+void TelemetryViewModel::setPersistenceErrorMessage(const QString &message)
+{
+    if (m_persistenceErrorMessage == message) {
+        return;
+    }
+
+    m_persistenceErrorMessage = message;
+    emit persistenceErrorMessageChanged();
 }
 
 void TelemetryViewModel::onSampleAccepted(const TelemetrySample &sample)

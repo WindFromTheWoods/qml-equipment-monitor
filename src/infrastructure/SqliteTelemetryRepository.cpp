@@ -13,39 +13,109 @@
 
 namespace equipment {
 
-SqliteTelemetryRepository::SqliteTelemetryRepository(SqliteDatabase *database)
+SqliteTelemetryRepository::SqliteTelemetryRepository(
+    SqliteDatabase *database, const QDateTime &historyStart)
     : m_database(database)
+    , m_historyStart(historyStart.isValid()
+              ? historyStart.toUTC().toString(Qt::ISODateWithMs)
+              : QStringLiteral(""))
 {
     Q_ASSERT(m_database != nullptr);
+}
+
+qint64 SqliteTelemetryRepository::deleteExpiredBatch(
+    const QDateTime &cutoff,
+    int limit,
+    QString *errorMessage)
+{
+    if (errorMessage != nullptr) {
+        errorMessage->clear();
+    }
+    if (!cutoff.isValid() || limit <= 0) {
+        if (errorMessage != nullptr) {
+            *errorMessage = QStringLiteral("Invalid telemetry retention cutoff or batch size.");
+        }
+        return -1;
+    }
+
+    QSqlQuery query(m_database->connection());
+    query.prepare(QStringLiteral(
+        "DELETE FROM telemetry_samples WHERE id IN ("
+        "SELECT id FROM telemetry_samples WHERE timestamp_utc < :cutoff "
+        "ORDER BY timestamp_utc, id LIMIT :batch_size)"));
+    query.bindValue(QStringLiteral(":cutoff"), cutoff.toUTC().toString(Qt::ISODateWithMs));
+    query.bindValue(QStringLiteral(":batch_size"), limit);
+    if (!query.exec()) {
+        if (errorMessage != nullptr) {
+            *errorMessage = QStringLiteral("Cannot delete expired telemetry: %1")
+                                .arg(query.lastError().text());
+        }
+        return -1;
+    }
+    return query.numRowsAffected();
 }
 
 bool SqliteTelemetryRepository::save(
     const TelemetrySample &sample,
     QString *errorMessage)
 {
+    return saveBatch(QList<TelemetrySample>{sample}, errorMessage);
+}
+
+bool SqliteTelemetryRepository::saveBatch(
+    const QList<TelemetrySample> &samples,
+    QString *errorMessage)
+{
     if (errorMessage != nullptr) {
         errorMessage->clear();
     }
 
-    QSqlQuery query(m_database->connection());
+    if (samples.isEmpty()) {
+        return true;
+    }
+
+    QSqlDatabase connection = m_database->connection();
+    if (!connection.transaction()) {
+        if (errorMessage != nullptr) {
+            *errorMessage = QStringLiteral("Cannot start telemetry batch transaction: %1")
+                                .arg(connection.lastError().text());
+        }
+        return false;
+    }
+
+    QSqlQuery query(connection);
     query.prepare(QStringLiteral(
         "INSERT INTO telemetry_samples("
         "device_id, metric_key, value, unit, timestamp_utc) "
         "VALUES(:device_id, :metric_key, :value, :unit, :timestamp_utc)"));
-    query.bindValue(
-        QStringLiteral(":device_id"),
-        sample.deviceId.toString(QUuid::WithoutBraces));
-    query.bindValue(QStringLiteral(":metric_key"), sample.metricKey);
-    query.bindValue(QStringLiteral(":value"), sample.value);
-    query.bindValue(QStringLiteral(":unit"), sample.unit);
-    query.bindValue(
-        QStringLiteral(":timestamp_utc"),
-        sample.timestamp.toUTC().toString(Qt::ISODateWithMs));
 
-    if (!query.exec()) {
+    for (const TelemetrySample &sample : samples) {
+        query.bindValue(
+            QStringLiteral(":device_id"),
+            sample.deviceId.toString(QUuid::WithoutBraces));
+        query.bindValue(QStringLiteral(":metric_key"), sample.metricKey);
+        query.bindValue(QStringLiteral(":value"), sample.value);
+        query.bindValue(QStringLiteral(":unit"), sample.unit);
+        query.bindValue(
+            QStringLiteral(":timestamp_utc"),
+            sample.timestamp.toUTC().toString(Qt::ISODateWithMs));
+
+        if (!query.exec()) {
+            connection.rollback();
+            if (errorMessage != nullptr) {
+                *errorMessage = QStringLiteral("Cannot persist telemetry batch: %1")
+                                    .arg(query.lastError().text());
+            }
+            return false;
+        }
+    }
+
+    query.finish();
+    if (!connection.commit()) {
+        connection.rollback();
         if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("Cannot persist telemetry sample: %1")
-                                .arg(query.lastError().text());
+            *errorMessage = QStringLiteral("Cannot commit telemetry batch: %1")
+                                .arg(connection.lastError().text());
         }
         return false;
     }
@@ -73,7 +143,9 @@ QList<TelemetrySample> SqliteTelemetryRepository::recentSamples(
         "SELECT device_id, metric_key, value, unit, timestamp_utc "
         "FROM telemetry_samples "
         "WHERE device_id = :device_id AND metric_key = :metric_key "
+        "AND timestamp_utc >= :history_start "
         "ORDER BY timestamp_utc DESC, id DESC LIMIT :limit"));
+    query.bindValue(QStringLiteral(":history_start"), m_historyStart);
     query.bindValue(
         QStringLiteral(":device_id"),
         deviceId.toString(QUuid::WithoutBraces));
@@ -116,7 +188,9 @@ qint64 SqliteTelemetryRepository::sampleCount(
     QSqlQuery query(m_database->connection());
     query.prepare(QStringLiteral(
         "SELECT COUNT(*) FROM telemetry_samples "
-        "WHERE device_id = :device_id AND metric_key = :metric_key"));
+        "WHERE device_id = :device_id AND metric_key = :metric_key "
+        "AND timestamp_utc >= :history_start"));
+    query.bindValue(QStringLiteral(":history_start"), m_historyStart);
     query.bindValue(
         QStringLiteral(":device_id"),
         deviceId.toString(QUuid::WithoutBraces));

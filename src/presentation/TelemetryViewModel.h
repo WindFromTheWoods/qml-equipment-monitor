@@ -58,6 +58,9 @@ class TelemetryViewModel final : public QObject {
     /** @brief Presentation-ready summary of the current alarm state. */
     Q_PROPERTY(QString alarmMessage READ alarmMessage NOTIFY alarmChanged)
 
+    /** @brief Latest storage error pending operator dismissal. */
+    Q_PROPERTY(QString persistenceErrorMessage READ persistenceErrorMessage NOTIFY persistenceErrorMessageChanged)
+
 public:
     /**
      * @brief Creates a view model for a single monitored device.
@@ -108,6 +111,9 @@ public:
     /** @return A presentation-ready summary of the current alarm state. */
     [[nodiscard]] QString alarmMessage() const;
 
+    /** @brief Returns the latest storage error or an empty string after dismissal. */
+    [[nodiscard]] QString persistenceErrorMessage() const;
+
     /**
      * @brief Updates the high-temperature alarm threshold.
      * @param threshold Requested threshold in degrees Celsius; values are
@@ -124,6 +130,9 @@ public:
     /** @brief Marks the current active alarm as acknowledged. */
     Q_INVOKABLE void acknowledgeAlarm();
 
+    /** @brief Hides the current storage error until another failure occurs. */
+    Q_INVOKABLE void dismissPersistenceError();
+
 signals:
     /** @brief Notifies QML that the latest sample or chart series changed. */
     void telemetryChanged();
@@ -136,6 +145,9 @@ signals:
 
     /** @brief Notifies QML that the active alarm state changed. */
     void alarmChanged();
+
+    /** @brief Notifies QML when a storage error appears, changes or is dismissed. */
+    void persistenceErrorMessageChanged();
 
 private slots:
     /**
@@ -160,12 +172,16 @@ private slots:
     void onDeviceStatusChanged(equipment::DeviceStatus status);
 
 private:
+    /** @brief Updates the storage error displayed to the operator. */
+    void setPersistenceErrorMessage(const QString &message);
+
     /** @brief Maximum number of values retained for the live chart. */
     static constexpr qsizetype maximumVisibleSamples = 120;
 
     MonitoringService *m_monitoringService; ///< Non-owning application service pointer.
     QString m_deviceName; ///< Device name exposed to QML.
     QString m_deviceType; ///< Device type exposed to QML.
+    QString m_persistenceErrorMessage; ///< Latest undismissed storage error.
     QVariantList m_temperatureSeries; ///< Bounded values used by the chart.
     double m_currentTemperature{0.0}; ///< Latest temperature in degrees Celsius.
     qint64 m_sampleCount{0}; ///< Total number of persisted and live samples.

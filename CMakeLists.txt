@@ -32,9 +32,12 @@ target_link_libraries(equipment_domain INTERFACE Qt6::Core)
 qt_add_library(equipment_application STATIC
     src/application/AlarmEngine.cpp
     src/application/AlarmEngine.h
+    src/application/AlarmWrite.cpp
+    src/application/AlarmWrite.h
     src/application/IAlarmRepository.h
     src/application/IDeviceTransport.h
     src/application/ITelemetryRepository.h
+    src/application/ITelemetryWriter.h
     src/application/MonitoringService.cpp
     src/application/MonitoringService.h
 )
@@ -47,6 +50,8 @@ target_link_libraries(equipment_application PUBLIC
 )
 
 qt_add_library(equipment_infrastructure STATIC
+    src/infrastructure/AsyncTelemetryWriter.cpp
+    src/infrastructure/AsyncTelemetryWriter.h
     src/infrastructure/SimulatedTransport.cpp
     src/infrastructure/SimulatedTransport.h
     src/infrastructure/SqliteAlarmRepository.cpp
@@ -81,16 +86,26 @@ qt_add_executable(equipment-monitor
     src/app/main.cpp
 )
 
-set_source_files_properties(
+set(dashboard_qml_files
     src/presentation/qml/Main.qml
-    PROPERTIES QT_RESOURCE_ALIAS Main.qml
+    src/presentation/qml/components/StatusCard.qml
+    src/presentation/qml/components/TemperatureChart.qml
+    src/presentation/qml/components/AlarmPanel.qml
+    src/presentation/qml/components/MonitoringControls.qml
+    src/presentation/qml/theme/Theme.qml
+)
+foreach(qml_file IN LISTS dashboard_qml_files)
+    get_filename_component(qml_name "${qml_file}" NAME)
+    set_source_files_properties("${qml_file}" PROPERTIES QT_RESOURCE_ALIAS "${qml_name}")
+endforeach()
+set_source_files_properties(src/presentation/qml/theme/Theme.qml
+    PROPERTIES QT_QML_SINGLETON_TYPE TRUE
 )
 
 qt_add_qml_module(equipment-monitor
     URI EquipmentMonitor
     VERSION 1.0
-    QML_FILES
-        src/presentation/qml/Main.qml
+    QML_FILES ${dashboard_qml_files}
 )
 
 target_link_libraries(equipment-monitor PRIVATE
@@ -119,9 +134,19 @@ qt_add_executable(test_sqlite_persistence
 )
 target_link_libraries(test_sqlite_persistence PRIVATE
     equipment_infrastructure
+    equipment_presentation
     Qt6::Test
 )
 add_test(NAME SqlitePersistence COMMAND test_sqlite_persistence)
+
+qt_add_executable(test_async_telemetry_writer
+    tests/test_async_telemetry_writer.cpp
+)
+target_link_libraries(test_async_telemetry_writer PRIVATE
+    equipment_infrastructure
+    Qt6::Test
+)
+add_test(NAME AsyncTelemetryWriter COMMAND test_async_telemetry_writer)
 
 if(Doxygen_FOUND)
     set(DOXYGEN_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/docs)

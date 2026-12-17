@@ -13,6 +13,7 @@ namespace equipment {
 
 MonitoringService::MonitoringService(
     IDeviceTransport *transport,
+    ITelemetryWriter *telemetryWriter,
     ITelemetryRepository *telemetryRepository,
     IAlarmRepository *alarmRepository,
     QUuid deviceId,
@@ -20,12 +21,14 @@ MonitoringService::MonitoringService(
     QObject *parent)
     : QObject(parent)
     , m_transport(transport)
+    , m_telemetryWriter(telemetryWriter)
     , m_telemetryRepository(telemetryRepository)
     , m_alarmRepository(alarmRepository)
     , m_deviceId(std::move(deviceId))
     , m_alarmRule(std::move(alarmRule))
 {
     Q_ASSERT(m_transport != nullptr);
+    Q_ASSERT(m_telemetryWriter != nullptr);
     Q_ASSERT(m_telemetryRepository != nullptr);
     Q_ASSERT(m_alarmRepository != nullptr);
     Q_ASSERT(!m_deviceId.isNull());
@@ -40,6 +43,16 @@ MonitoringService::MonitoringService(
         &IDeviceTransport::statusChanged,
         this,
         &MonitoringService::onDeviceStatusChanged);
+    connect(
+        m_telemetryWriter,
+        &ITelemetryWriter::persistenceError,
+        this,
+        &MonitoringService::persistenceError);
+    connect(
+        m_telemetryWriter,
+        &ITelemetryWriter::alarmPersisted,
+        this,
+        &MonitoringService::onAlarmPersisted);
 }
 
 QUuid MonitoringService::deviceId() const
@@ -94,7 +107,7 @@ bool MonitoringService::restoreHistory(qsizetype maximumSamples)
     }
     emit historyRestored(samples, totalSampleCount);
 
-    m_currentAlarm = m_alarmRepository->activeAlarm(
+    auto restoredAlarm = m_alarmRepository->activeAlarm(
         m_deviceId,
         m_alarmRule.metricKey,
         &errorMessage);
@@ -103,6 +116,7 @@ bool MonitoringService::restoreHistory(qsizetype maximumSamples)
         return false;
     }
 
+    m_currentAlarm = std::move(restoredAlarm);
     emit alarmChanged();
     return true;
 }
@@ -141,9 +155,8 @@ void MonitoringService::acknowledgeAlarm()
         return;
     }
 
-    m_currentAlarm->state = AlarmState::Acknowledged;
-    persistAlarm(*m_currentAlarm);
-    emit alarmChanged();
+    m_telemetryWriter->enqueueAlarm(
+        AlarmWrite{m_deviceId, m_currentAlarm->metricKey, std::nullopt, m_currentAlarm->id});
 }
 
 void MonitoringService::onTelemetryReceived(const TelemetrySample &sample)
@@ -152,10 +165,7 @@ void MonitoringService::onTelemetryReceived(const TelemetrySample &sample)
         return;
     }
 
-    QString errorMessage;
-    if (!m_telemetryRepository->save(sample, &errorMessage)) {
-        emit persistenceError(errorMessage);
-    }
+    m_telemetryWriter->enqueue(sample);
 
     if (sample.metricKey == m_alarmRule.metricKey) {
         m_lastSample = sample;
@@ -180,39 +190,22 @@ void MonitoringService::evaluateAlarm(const TelemetrySample &sample)
         return;
     }
 
-    const std::optional<Alarm> evaluatedAlarm = m_alarmEngine.evaluate(sample, m_alarmRule);
-
-    if (!evaluatedAlarm.has_value()) {
-        if (m_currentAlarm.has_value()
-            && m_currentAlarm->metricKey == m_alarmRule.metricKey) {
-            m_currentAlarm->state = AlarmState::Resolved;
-            persistAlarm(*m_currentAlarm);
-            m_currentAlarm.reset();
-            emit alarmChanged();
-        }
-        return;
-    }
-
-    if (!m_currentAlarm.has_value()) {
-        m_currentAlarm = evaluatedAlarm;
-        persistAlarm(*m_currentAlarm);
-        emit alarmChanged();
-        return;
-    }
-
-    m_currentAlarm->measuredValue = sample.value;
-    m_currentAlarm->threshold = m_alarmRule.threshold;
-    m_currentAlarm->severity = m_alarmRule.severity;
-    persistAlarm(*m_currentAlarm);
-    emit alarmChanged();
+    m_telemetryWriter->enqueueAlarm(
+        AlarmWrite{m_deviceId, sample.metricKey, m_alarmEngine.evaluate(sample, m_alarmRule), {}});
 }
 
-void MonitoringService::persistAlarm(const Alarm &alarm)
+void MonitoringService::onAlarmPersisted(const Alarm &alarm)
 {
-    QString errorMessage;
-    if (!m_alarmRepository->save(alarm, &errorMessage)) {
-        emit persistenceError(errorMessage);
+    if (alarm.deviceId != m_deviceId || alarm.metricKey != m_alarmRule.metricKey) {
+        return;
     }
+
+    if (alarm.state == AlarmState::Resolved) {
+        m_currentAlarm.reset();
+    } else {
+        m_currentAlarm = alarm;
+    }
+    emit alarmChanged();
 }
 
 } // namespace equipment
