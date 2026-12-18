@@ -86,12 +86,7 @@ int main(int argc, char *argv[])
     equipment::SqliteTelemetryRepository telemetryRepository(
         &database, QDateTime::currentDateTimeUtc().addDays(-retentionDays));
     equipment::DeviceFleet fleet(&telemetryWriter, &telemetryRepository, &alarmRepository);
-    const auto devices = fleet.devices();
-    if (devices.isEmpty()) {
-        qCritical() << "No devices with supported transports in the catalog.";
-        return EXIT_FAILURE;
-    }
-    equipment::DeviceListModel deviceModel(devices);
+    equipment::DeviceListModel deviceModel(fleet.devices());
     QObject::connect(
         &telemetryWriter,
         &equipment::ITelemetryWriter::persistenceError,

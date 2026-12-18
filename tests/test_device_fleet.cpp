@@ -12,8 +12,11 @@
 #include "presentation/TelemetryViewModel.h"
 
 #include <QAbstractItemModelTester>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <algorithm>
 
 namespace equipment {
 
@@ -21,8 +24,119 @@ class TestDeviceFleet final : public QObject {
     Q_OBJECT
 
 private slots:
+    void updatesOnlyAffectedRowsAndRoles();
     void isolatesDevicesAcrossSelectionAndRestart();
 };
+
+void TestDeviceFleet::updatesOnlyAffectedRowsAndRoles()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath(QStringLiteral("model.sqlite"));
+    QString error;
+    SqliteDatabase database(path);
+    QVERIFY2(database.open(&error), qPrintable(error));
+    SqliteTelemetryRepository telemetry(&database);
+    SqliteAlarmRepository alarms(&database);
+    AsyncTelemetryWriter writer(path);
+    QVERIFY2(writer.start(&error), qPrintable(error));
+    DeviceFleet fleet(&writer, &telemetry, &alarms);
+    const auto devices = fleet.devices();
+    using Model = DeviceListModel;
+    Model model;
+    const auto names = model.roleNames();
+    QCOMPARE(names.value(Model::IdRole), QByteArray("id"));
+    QCOMPARE(names.value(Model::NameRole), QByteArray("name"));
+    QCOMPARE(names.value(Model::TypeRole), QByteArray("type"));
+    QCOMPARE(names.value(Model::StatusRole), QByteArray("status"));
+    QCOMPARE(names.value(Model::TemperatureRole), QByteArray("temperature"));
+    QCOMPARE(names.value(Model::AlarmStateRole), QByteArray("alarmState"));
+    QCOMPARE(names.value(Model::LastSeenRole), QByteArray("lastSeen"));
+    QCOMPARE(names.value(Model::EnabledRole), QByteArray("enabled"));
+    QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+    QSignalSpy inserted(&model, &Model::rowsInserted);
+    QSignalSpy removed(&model, &Model::rowsRemoved);
+    QSignalSpy changed(&model, &Model::dataChanged);
+    QSignalSpy reset(&model, &Model::modelReset);
+    QSignalSpy selection(&model, &Model::currentDeviceChanged);
+    QCOMPARE(model.currentIndex(), -1);
+    QVERIFY(!model.currentDevice());
+    QVERIFY(!model.insertDevice(0, nullptr));
+    QVERIFY(!model.insertDevice(1, devices[0]));
+    QVERIFY(model.insertDevice(0, devices[1]));
+    QVERIFY(!model.insertDevice(0, devices[1]));
+    QVERIFY(model.insertDevice(0, devices[0]));
+    QCOMPARE(inserted.count(), 2);
+    QCOMPARE(model.currentDevice(), devices[1]);
+    QCOMPARE(model.currentIndex(), 1);
+    QCOMPARE(selection.count(), 1);
+
+    devices[0]->startMonitoring();
+    QVERIFY(!changed.isEmpty());
+    for (const auto &event : changed) {
+        QCOMPARE(event[0].toModelIndex(), model.index(0));
+        QCOMPARE(event[1].toModelIndex(), model.index(0));
+    }
+    devices[0]->stopMonitoring();
+    changed.clear();
+
+    const auto pump = model.index(1);
+    QCOMPARE(pump.data(Model::IdRole).toUuid(), devices[1]->deviceId());
+    QCOMPARE(pump.data(Model::NameRole).toString(), devices[1]->deviceName());
+    QCOMPARE(pump.data(Model::TypeRole).toString(), devices[1]->deviceType());
+    QCOMPARE(pump.data(Model::AlarmStateRole).toString(), QStringLiteral("Normal"));
+    QVERIFY(pump.data(Model::EnabledRole).toBool());
+    devices[1]->startMonitoring();
+    QCOMPARE(pump.data(Model::TemperatureRole).toDouble(), devices[1]->currentTemperature());
+    QCOMPARE(pump.data(Model::StatusRole).toString(), devices[1]->statusText());
+    QList<int> roles;
+    for (const auto &event : changed) {
+        QCOMPARE(event[0].toModelIndex(), pump);
+        QCOMPARE(event[1].toModelIndex(), pump);
+        const auto updates = event[2].value<QList<int>>();
+        QVERIFY(!updates.isEmpty());
+        roles.append(updates);
+    }
+    QList<int> expected{Model::StatusRole, Model::StatusTextRole, Model::OnlineRole,
+                        Model::TemperatureRole, Model::LastSeenRole};
+    std::sort(expected.begin(), expected.end());
+    std::sort(roles.begin(), roles.end());
+    QCOMPARE(roles, expected);
+
+    QVERIFY(model.removeRow(0));
+    QCOMPARE(model.currentIndex(), 0);
+    QCOMPARE(model.currentDevice(), devices[1]);
+    QVERIFY(model.insertDevice(1, devices[2]));
+    QVERIFY(model.removeRow(0));
+    QCOMPARE(model.currentIndex(), 0);
+    QCOMPARE(model.currentDevice(), devices[2]);
+    QCOMPARE(selection.count(), 2);
+    changed.clear();
+    devices[1]->stopMonitoring();
+    QVERIFY(changed.isEmpty());
+    QVERIFY(model.insertDevice(1, devices[1]));
+    devices[1]->startMonitoring();
+    changed.clear();
+    devices[1]->stopMonitoring();
+    QCOMPARE(changed.count(), 1);
+    QCOMPARE(changed.first()[0].toModelIndex(), model.index(1));
+    QVERIFY(!model.removeRows(1, 2));
+    QVERIFY(model.removeRows(0, 2));
+    QCOMPARE(removed.count(), 3);
+    QCOMPARE(model.currentIndex(), -1);
+    QVERIFY(!model.currentDevice());
+    QVERIFY(model.insertDevice(0, devices[0]));
+    QCOMPARE(model.currentDevice(), devices[0]);
+    QVERIFY(model.removeRow(0));
+    {
+        DeviceFleet temporary(&writer, &telemetry, &alarms);
+        QVERIFY(model.insertDevice(0, temporary.devices().first()));
+        QVERIFY(model.insertDevice(1, devices[1]));
+    }
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(model.currentDevice(), devices[1]);
+    QVERIFY(reset.isEmpty());
+}
 
 void TestDeviceFleet::isolatesDevicesAcrossSelectionAndRestart()
 {
@@ -98,8 +212,14 @@ void TestDeviceFleet::isolatesDevicesAcrossSelectionAndRestart()
         devices[0]->setAlarmThreshold(40);
         QTRY_VERIFY(selected->alarmActive() && devices[0]->alarmActive());
         QCOMPARE(second.data(DeviceListModel::AlarmActiveRole), QVariant(true));
+        QCOMPARE(second.data(DeviceListModel::AlarmStateRole).toString(), QStringLiteral("Active"));
+        QSignalSpy changed(&model, &DeviceListModel::dataChanged);
         selected->acknowledgeAlarm();
         QTRY_VERIFY(selected->alarmAcknowledged());
+        QCOMPARE(second.data(DeviceListModel::AlarmStateRole).toString(), QStringLiteral("Acknowledged"));
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(changed.first()[0].toModelIndex(), second);
+        QCOMPARE(changed.first()[2].value<QList<int>>(), QList<int>{DeviceListModel::AlarmStateRole});
         QVERIFY(!devices[0]->alarmAcknowledged());
         QVERIFY(!devices[2]->alarmActive());
         QVERIFY2(writer.flush(&error), qPrintable(error));

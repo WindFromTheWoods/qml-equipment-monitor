@@ -67,6 +67,12 @@ Worker thread                                 v      |
 
 `MonitoringService` coordinates telemetry and alarms through application-layer interfaces. Infrastructure adapters implement the ports, keeping transport and storage implementation details outside the view model and core monitoring logic.
 
+### Device list
+
+`DeviceListModel` exposes `id`, `name`, `type`, `status`, `temperature`, `alarmState`, `lastSeen` and `enabled` alongside the existing dashboard roles. The alarm state is `Normal`, `Active` or `Acknowledged`. Live updates notify only the affected row and changed roles.
+
+Use `insertDevice(row, viewModel)` and `removeRow(row)` to change the displayed list. The fleet still owns the sessions and keeps monitoring removed devices. Selection follows the same device as rows move. Removing the selected device selects its successor, or the previous device at the end of the list. An empty list has index -1 and no current device.
+
 ### Device configuration and state
 
 `DeviceConfig` contains the stable UUID, display name, equipment type, description, transport type and enabled flag. The catalog is compiled into the application. Only the simulator is implemented. MQTT entries are skipped with a warning. A disabled simulator remains visible and can load its history, but cannot start monitoring.

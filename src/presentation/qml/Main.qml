@@ -26,10 +26,10 @@ ApplicationWindow {
     readonly property color captionColor: Theme.header
     readonly property color captionTextColor: Theme.primaryText
 
-    readonly property bool unrecordedExcess: !viewModel.alarmActive
+    readonly property bool unrecordedExcess: viewModel !== null && !viewModel.alarmActive
                                              && viewModel.sampleCount > 0
                                              && viewModel.currentTemperature > viewModel.alarmThreshold
-    readonly property color alarmColor: viewModel.alarmActive ? Theme.danger
+    readonly property color alarmColor: viewModel?.alarmActive ? Theme.danger
                                         : unrecordedExcess ? Theme.warning : Theme.normal
 
     header: Rectangle {
@@ -115,11 +115,12 @@ ApplicationWindow {
             }
 
             Rectangle {
+                visible: root.viewModel !== null
                 implicitWidth: statusRow.implicitWidth + 26
                 implicitHeight: 36
                 radius: 18
-                color: root.viewModel.online ? Theme.onlineBackground : Theme.offlineBackground
-                border.color: root.viewModel.online ? Theme.onlineBorder : Theme.offlineBorder
+                color: root.viewModel?.online ? Theme.onlineBackground : Theme.offlineBackground
+                border.color: root.viewModel?.online ? Theme.onlineBorder : Theme.offlineBorder
 
                 Row {
                     id: statusRow
@@ -130,13 +131,13 @@ ApplicationWindow {
                         width: 8
                         height: 8
                         radius: 4
-                        color: root.viewModel.online ? Theme.cyan : Theme.secondaryText
+                        color: root.viewModel?.online ? Theme.cyan : Theme.secondaryText
                         anchors.verticalCenter: parent.verticalCenter
                     }
 
                     Text {
-                        text: root.viewModel.statusText
-                        color: root.viewModel.online ? Theme.cyan : Theme.secondaryText
+                        text: root.viewModel?.statusText ?? ""
+                        color: root.viewModel?.online ? Theme.cyan : Theme.secondaryText
                         font.pixelSize: 12
                         font.weight: Font.DemiBold
                     }
@@ -146,7 +147,7 @@ ApplicationWindow {
     }
 
     footer: Rectangle {
-        visible: root.viewModel.persistenceErrorMessage.length > 0
+        visible: root.viewModel?.persistenceErrorMessage.length > 0
         implicitHeight: errorRow.implicitHeight + 20
         color: Theme.errorBackground
         border.color: Theme.danger
@@ -160,7 +161,7 @@ ApplicationWindow {
             Text {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                text: root.viewModel.persistenceErrorMessage
+                text: root.viewModel?.persistenceErrorMessage ?? ""
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 color: Theme.primaryText
@@ -171,13 +172,26 @@ ApplicationWindow {
                 text: "Dismiss"
                 tone: AppButton.Quiet
                 icon.source: "icons/close.svg"
-                onClicked: root.viewModel.dismissPersistenceError()
+                onClicked: root.viewModel?.dismissPersistenceError()
             }
         }
     }
 
-    ScrollView {
+    Text {
+        anchors.centerIn: parent
+        visible: root.viewModel === null
+        text: "No devices available"
+        color: Theme.secondaryText
+        font.pixelSize: 16
+    }
+
+    Loader {
         anchors.fill: parent
+        active: root.viewModel !== null
+        sourceComponent: Dashboard {}
+    }
+
+    component Dashboard: ScrollView {
         contentWidth: availableWidth
         clip: true
 
