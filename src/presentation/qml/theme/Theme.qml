@@ -24,7 +24,18 @@ QtObject {
     readonly property color alarmBorder: "#763044"
     readonly property color chartGrid: "#26354f"
     readonly property color chartLabels: "#778ba9"
+    readonly property color inputBackground: "#0b1426"
+    readonly property color inputBorder: "#354966"
+    readonly property color stopBackground: "#482232"
+    readonly property color stopText: "#ff97a6"
+    readonly property color stopBorder: "#944053"
+    readonly property color disabledBackground: "#172237"
+    readonly property color disabledText: "#8598b5"
 
+    readonly property int controlHeight: 44
+    readonly property int controlRadius: 9
+    readonly property int controlFontSize: 14
+    readonly property int animationDuration: 150
     readonly property int panelRadius: 16
     readonly property int panelPadding: 20
 }

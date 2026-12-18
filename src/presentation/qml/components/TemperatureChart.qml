@@ -92,7 +92,7 @@ Rectangle {
 
                 ctx.clearRect(0, 0, width, height)
                 ctx.lineWidth = 1
-                ctx.font = "11px Segoe UI"
+                ctx.font = "11px 'Segoe UI', sans-serif"
 
                 for (let gridValue = chartMinimum; gridValue <= chartMaximum; gridValue += 20) {
                     const gridY = bottom - ((gridValue - chartMinimum)

@@ -1,133 +1,194 @@
-# Qt/QML Equipment Monitoring System
+# Qt/QML Equipment Monitor
 
 [![CI](https://github.com/WindFromTheWoods/qml-equipment-monitor/actions/workflows/ci.yml/badge.svg)](https://github.com/WindFromTheWoods/qml-equipment-monitor/actions/workflows/ci.yml)
+![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C)
+![Qt 6.8+](https://img.shields.io/badge/Qt-6.8%2B-41CD52)
+![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-64748B)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-A desktop application for monitoring industrial equipment. The current version implements a persistent vertical slice using Clean Architecture and MVVM: a simulated device sends telemetry to an application service, SQLite stores telemetry and alarm state, and QML renders both restored history and live measurements.
+A cross-platform desktop application for industrial equipment monitoring, built with modern C++, Qt 6 and QML. It combines live telemetry visualization, persistent alarm management and asynchronous SQLite storage in a layered architecture.
+
+The current version monitors a simulated compressor. The transport abstraction provides a foundation for integrating real industrial devices without coupling their communication protocols to the UI.
+
+![Equipment Monitor — live telemetry dashboard](docs/screenshots/dashboard.png)
 
 ## Features
 
-- Qt 6.8, C++20, QML, and Qt Quick Controls;
-- separation into `domain`, `application`, `infrastructure`, and `presentation` layers;
-- application-level `MonitoringService` coordinating transport, alarms, and persistence;
-- simulated compressor temperature published every 500 ms;
-- live chart containing the latest 120 measurements;
-- bounded telemetry and alarm queues that keep live SQLite writes off the UI thread;
-- configurable batch transactions and timer-based partial-batch flushing;
-- configurable telemetry retention with hourly background cleanup;
-- SQLite telemetry history with automatic versioned schema migrations;
-- restoration of recent telemetry and unresolved alarms after restart;
-- configurable high-temperature threshold;
-- persistent active alarm creation, resolution, and operator acknowledgement;
-- monitoring start and stop controls;
-- unit tests for the domain-level `AlarmEngine`;
-- SQLite integration tests covering repository behavior and restart restoration.
+- **Live monitoring:** temperature samples every 500 ms, a rolling chart of the latest 120 measurements and connection status.
+- **Alarm management:** configurable temperature threshold, alarm creation, operator acknowledgement and automatic resolution.
+- **Asynchronous persistence:** a dedicated Qt worker thread, bounded telemetry and alarm queues, batched SQLite transactions and periodic flushing.
+- **Persistent storage:** SQLite with WAL, versioned schema migrations and restoration of recent telemetry and unresolved alarms on startup.
+- **Retention policy:** configurable history retention and background cleanup.
+- **Cross-platform UI:** reusable Qt Quick components and centralized visual theme.
+
+## Alarm workflow
+
+The operator can change the temperature threshold, acknowledge an active alarm and start or stop monitoring. Alarm state is published to the dashboard after a successful database write. If a temperature exceeds the threshold but no alarm has been recorded, the interface indicates that condition separately.
+
+![Dashboard with an active high-temperature alarm](docs/screenshots/active-alarm.png)
+
+![Dashboard after operator acknowledgement](docs/screenshots/acknowledged-alarm.png)
 
 ## Architecture
 
+The application follows a Clean Architecture-inspired design with MVVM for its presentation layer.
+
 ```text
 src/
-  app/                 Application composition root
-  domain/              Device, TelemetrySample, Alarm, and AlarmRule
-  application/         Monitoring use cases and transport/storage ports
-  infrastructure/      Simulated transport and SQLite repository adapters
-  presentation/        QML-facing view model and user interface
-tests/                  Qt Test unit tests
+  app/                 Composition root and application lifecycle
+  domain/              Device, TelemetrySample, Alarm, AlarmRule
+  application/         MonitoringService, AlarmEngine, AlarmWrite, ports
+  infrastructure/      Transport, asynchronous writer, SQLite adapters
+  presentation/        TelemetryViewModel and Qt Quick components
+    qml/
+      components/      StatusCard, TemperatureChart, AlarmPanel, MonitoringControls
+      theme/           Shared visual theme
+      Main.qml
+tests/                Qt Test unit and integration tests
 ```
-
-The dependency direction is:
 
 ```text
-QML View -> TelemetryViewModel -> MonitoringService -> Domain
-                                         |       |
-                                         v       v
-                                    Transport  Writer/Repository ports
-                                         ^       ^
-                                         |       |
-                                  Infrastructure adapters
-                                                 |
-                                                 v
-                                  Bounded queue -> SQLite worker thread
+GUI thread
+  QML dashboard <-> TelemetryViewModel <-> MonitoringService
+                                              |      ^
+                                   writer port|      | committed alarm state
+                                              v      |
+                                   Bounded queues    |
+                                              |      |
+Worker thread                                 v      |
+                                   Persistence worker+
+                                              |
+                                   SQLite repositories
+                                              |
+                                   Worker-local connection
 ```
 
-QML contains presentation logic only. `MonitoringService` coordinates the monitoring use case through `IDeviceTransport`, `ITelemetryWriter`, `ITelemetryRepository`, and `IAlarmRepository`. The current infrastructure layer supplies a simulated transport, a bounded asynchronous writer, and SQLite adapters, while `TelemetryViewModel` formats restored and live state for QML.
+`MonitoringService` coordinates telemetry and alarms through application-layer interfaces. Infrastructure adapters implement the ports, keeping transport and storage implementation details outside the view model and core monitoring logic.
 
-The SQLite database is created in the platform-specific application data directory. Migration 1 creates the telemetry, alarm, and migration-history tables. Migration 2 indexes telemetry timestamps for cleanup. The telemetry worker owns a separate thread-local SQLite connection, commits up to 128 samples per transaction and flushes partial batches every 250 ms. Queued samples are flushed during controlled shutdown. Telemetry samples and alarm acknowledgement state are restored when the application starts again.
+### Asynchronous persistence
 
-Alarm operations run in order on the same worker connection. Each operation reads the last committed alarm before applying its change. The dashboard updates only after a successful save. Rejected writes and queue overflow are reported to the operator. Startup history reads and the shutdown flush remain synchronous.
+- A worker-local SQLite connection keeps live database writes off the GUI thread.
+- Telemetry is queued in arrival order, with a default queue capacity of 10,000 samples.
+- Up to 128 samples are committed in one transaction; partial batches are flushed every 250 ms by default.
+- Failed telemetry batches are requeued subject to capacity limits. Queue overflow and persistence failures are reported to the operator.
+- Alarm operations are processed in order against committed repository state; stale acknowledgement requests are ignored.
+- Startup history reads and the controlled shutdown flush remain synchronous.
 
-## Telemetry retention
+### Storage and retention
 
-The application keeps 30 days of telemetry by default. To keep 90 days, launch it with the following option.
+SQLite stores telemetry and alarm state in the platform-specific application data directory. Schema migrations create the required tables and indexes. By default, telemetry older than 30 days is removed during background cleanup. Alarm records are preserved.
 
-```powershell
-.\equipment-monitor.exe --retention-days 90
-```
+The worker checks retention at startup and hourly, deleting expired samples in bounded batches. Reducing the retention period permanently removes older telemetry. SQLite may reuse freed pages without immediately reducing the database file size.
 
-The option accepts whole days from 1 to 36500 and applies to this run. Include it on every launch to keep a custom period. Invalid values stop startup before the database opens.
+## Technology stack
 
-The SQLite worker checks all devices and metrics at startup and once an hour, even when monitoring is stopped. It deletes measurements strictly older than the UTC cutoff in batches of up to 2,000 rows. Alarms are preserved. Cleanup failures appear on the dashboard and the next scheduled sweep retries them.
+- C++20, Qt 6.8+, QML, Qt Quick Controls 2
+- Qt Core, Qt SQL, Qt Test
+- SQLite, WAL, transactions and migrations
+- QThread, queued connections, QMutex, RAII and atomic variables
+- CMake, Ninja, GCC, MSVC and MinGW
+- GitHub Actions, Dependabot and Doxygen
 
-Shortening the period permanently removes older measurements. SQLite can reuse freed pages, so the file size may stay the same after cleanup.
+## Build and run
 
-## Requirements
+### Requirements
 
-- Qt 6.8.0 or newer with the Core, Gui, Quick, Quick Controls 2, SQL, and Test modules;
-- CMake 3.21 or newer;
-- a C++20-compatible compiler;
-- Ninja or another CMake-supported build tool.
+- Qt 6.8 or newer (Core, Gui, Quick, Quick Controls 2, SQL and Test modules, including the SQLite driver)
+- CMake 3.21 or newer
+- C++20-compatible compiler matching the installed Qt kit
+- Ninja
 
-## Build
+### Qt Creator
 
-Open the root `CMakeLists.txt` in Qt Creator and select a Qt 6.8 desktop kit, or build from PowerShell:
+Open the root `CMakeLists.txt`, select a compatible Qt desktop kit, configure, build and run `equipment-monitor`.
 
-```powershell
-cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH="W:\Qt\6.8.0\mingw_64"
+### Linux
+
+With the appropriate compiler, Ninja and Qt installed, set `QT_ROOT_DIR` to the Qt installation prefix for your desktop kit:
+
+```bash
+export QT_ROOT_DIR=/path/to/Qt/6.8.0/gcc_64
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
 cmake --build build
-ctest --test-dir build --output-on-failure
+ctest --test-dir build --output-on-failure --no-tests=error
+./build/equipment-monitor
 ```
 
-## Run
+### Windows (PowerShell)
 
-When running outside Qt Creator, make the Qt runtime libraries available on `PATH`:
+Use a PowerShell environment with the compiler matching your Qt kit configured and Ninja on `PATH`. Replace the Qt installation path with your local path:
 
 ```powershell
-$env:PATH = "W:\Qt\6.8.0\mingw_64\bin;W:\Qt\Tools\mingw1310_64\bin;$env:PATH"
+$env:QT_ROOT_DIR = 'C:\path\to\Qt\6.8.0\mingw_64'
+$env:PATH = "$env:QT_ROOT_DIR\bin;$env:PATH"
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
+cmake --build build
+ctest --test-dir build --output-on-failure --no-tests=error
 .\build\equipment-monitor.exe
 ```
 
-Qt Creator configures the required runtime paths automatically.
+Qt Creator configures the kit and runtime environment automatically. The Windows runtime and compiler dependencies must also be available when running outside Qt Creator.
 
-## Test
+### Configure telemetry retention
 
-The test suite validates metric filtering, strict threshold behavior, alarm creation, SQLite migrations, limited history ordering, alarm lifecycle persistence, restoration across database restarts, bounded queue behavior, timer-based flushing, batched load ingestion, alarm ordering under write contention, and time-based telemetry cleanup:
+Pass `--retention-days` on each launch to override the default for that run. Valid values are integers from 1 to 36500.
 
-```powershell
-ctest --test-dir build --output-on-failure
+```bash
+./build/equipment-monitor --retention-days 90
 ```
 
-## Continuous Integration
-
-GitHub Actions runs automatically for every push to `main`, every pull request targeting `main`, and manual `workflow_dispatch` runs. The CI matrix builds the project with Ubuntu/GCC, Windows/MSVC 2022, and Windows/MinGW 13.1. Every variant performs the following checks:
-
-- configures and builds the project in Release mode;
-- treats compiler warnings as errors;
-- runs all CTest unit tests and fails when no tests are discovered;
-- runs the generated Qt `all_qmllint` target;
-- generates Doxygen documentation on Ubuntu;
-- packages the Windows executable with its Qt runtime dependencies.
-
-Successful Windows jobs publish separate `equipment-monitor-windows-msvc-x64` and `equipment-monitor-windows-mingw-x64` artifacts that are retained for 14 days. GitHub Actions dependencies are pinned to immutable commit SHAs and monitored by Dependabot.
-
-## Generate API Documentation
-
-When Doxygen is installed, CMake provides an optional `docs` target:
-
 ```powershell
+.\build\equipment-monitor.exe --retention-days 90
+```
+
+## Testing and CI
+
+Run the test suite after building:
+
+```bash
+ctest --test-dir build --output-on-failure --no-tests=error
+```
+
+The project contains three CTest suites:
+
+- `AlarmEngine`: rule evaluation, metric filtering and threshold behavior.
+- `SqlitePersistence`: migrations, history ordering, alarm lifecycle, restart restoration, write failure handling and ordered alarm operations.
+- `AsyncTelemetryWriter`: bounded queues, timer-based flushing, batch persistence of 5,000 samples, retention and cleanup retry behavior.
+
+The [CI workflow](https://github.com/WindFromTheWoods/qml-equipment-monitor/actions/workflows/ci.yml) builds and tests the project on Linux/GCC, Windows/MSVC 2022 and Windows/MinGW 13.1. It also runs QML linting, generates API documentation on Linux and packages Windows runtime artifacts on successful builds.
+
+For current Windows builds, see the artifacts attached to successful [GitHub Actions runs](https://github.com/WindFromTheWoods/qml-equipment-monitor/actions). Artifacts are retained for 14 days. The existing tagged release predates the current persistence implementation.
+
+### API documentation
+
+With Doxygen installed:
+
+```bash
 cmake --build build --target docs
 ```
 
-The generated HTML documentation is written to `build/docs/html/index.html`.
+Open `build/docs/html/index.html`.
 
-## Next Milestone
+## Roadmap
 
-The next vertical slice will introduce multiple monitored devices through a `QAbstractListModel`, device selection in QML, per-device history, and isolated connection and alarm state.
+- [x] Single-device simulation and live dashboard
+- [x] Persistent alarm lifecycle and telemetry history
+- [x] Asynchronous writes and bounded queues
+- [x] Configurable retention and cleanup
+- [x] Unit and integration tests, cross-platform CI
+- [ ] Multi-device monitoring with QAbstractListModel
+- [ ] Real device transport (MQTT or Modbus TCP)
+- [ ] Per-device alarm configuration and history
+- [ ] Persistence metrics and performance benchmarks
+
+## Current scope
+
+This is a personal engineering portfolio project and a working foundation for an industrial monitoring client. The current transport is simulated; real hardware integration, multi-device monitoring and remote device control are not yet implemented. It is not intended for safety-critical production use.
+
+## Author and license
+
+**Yehor Zheludchenko** — C++ / Qt / Embedded Software Engineer
+
+[GitHub](https://github.com/WindFromTheWoods) · [LinkedIn](https://www.linkedin.com/in/zheludchenko-egor/)
+
+Distributed under the [MIT License](LICENSE).
