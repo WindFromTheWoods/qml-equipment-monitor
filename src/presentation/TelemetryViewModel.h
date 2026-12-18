@@ -8,7 +8,9 @@
 #include "application/MonitoringService.h"
 #include "domain/TelemetrySample.h"
 
+#include <QDateTime>
 #include <QObject>
+#include <QUuid>
 #include <QVariantList>
 
 namespace equipment {
@@ -22,11 +24,16 @@ namespace equipment {
 class TelemetryViewModel final : public QObject {
     Q_OBJECT
 
-    /** @brief Human-readable device name. */
+    /** @brief Device configuration is fixed for the monitoring session. */
+    Q_PROPERTY(QUuid deviceId READ deviceId CONSTANT)
     Q_PROPERTY(QString deviceName READ deviceName CONSTANT)
-
-    /** @brief Human-readable device type. */
     Q_PROPERTY(QString deviceType READ deviceType CONSTANT)
+    Q_PROPERTY(QString description READ description CONSTANT)
+    Q_PROPERTY(QString transportType READ transportType CONSTANT)
+    Q_PROPERTY(bool deviceEnabled READ deviceEnabled CONSTANT)
+
+    /** @brief UTC reception time of the latest live sample of any metric. */
+    Q_PROPERTY(QDateTime lastSeen READ lastSeen NOTIFY lastSeenChanged)
 
     /** @brief Latest temperature value in degrees Celsius. */
     Q_PROPERTY(double currentTemperature READ currentTemperature NOTIFY telemetryChanged)
@@ -65,21 +72,17 @@ public:
     /**
      * @brief Creates a view model for a single monitored device.
      * @param monitoringService Non-owning application service pointer.
-     * @param deviceName Human-readable device name.
-     * @param deviceType Human-readable device type.
      * @param parent Optional Qt object owner.
      */
-    explicit TelemetryViewModel(
-        MonitoringService *monitoringService,
-        QString deviceName,
-        QString deviceType,
-        QObject *parent = nullptr);
+    explicit TelemetryViewModel(MonitoringService *monitoringService, QObject *parent = nullptr);
 
-    /** @return The human-readable device name. */
+    [[nodiscard]] QUuid deviceId() const;
     [[nodiscard]] QString deviceName() const;
-
-    /** @return The human-readable device type. */
     [[nodiscard]] QString deviceType() const;
+    [[nodiscard]] QString description() const;
+    [[nodiscard]] QString transportType() const;
+    [[nodiscard]] bool deviceEnabled() const noexcept;
+    [[nodiscard]] QDateTime lastSeen() const;
 
     /** @return The latest temperature value in degrees Celsius. */
     [[nodiscard]] double currentTemperature() const noexcept;
@@ -134,6 +137,9 @@ public:
     Q_INVOKABLE void dismissPersistenceError();
 
 signals:
+    /** @brief Notifies QML of a new live telemetry reception time. */
+    void lastSeenChanged();
+
     /** @brief Notifies QML that the latest sample or chart series changed. */
     void telemetryChanged();
 
@@ -179,8 +185,6 @@ private:
     static constexpr qsizetype maximumVisibleSamples = 120;
 
     MonitoringService *m_monitoringService; ///< Non-owning application service pointer.
-    QString m_deviceName; ///< Device name exposed to QML.
-    QString m_deviceType; ///< Device type exposed to QML.
     QString m_persistenceErrorMessage; ///< Latest undismissed storage error.
     QVariantList m_temperatureSeries; ///< Bounded values used by the chart.
     double m_currentTemperature{0.0}; ///< Latest temperature in degrees Celsius.

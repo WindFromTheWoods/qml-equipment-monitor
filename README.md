@@ -36,7 +36,7 @@ The application follows a Clean Architecture-inspired design with MVVM for its p
 ```text
 src/
   app/                 Composition root and application lifecycle
-  domain/              Device, TelemetrySample, Alarm, AlarmRule
+  domain/              Device, DeviceConfig, DeviceState, TelemetrySample, Alarm, AlarmRule
   application/         MonitoringService, AlarmEngine, AlarmWrite, ports
   infrastructure/      Transport, asynchronous writer, SQLite adapters
   presentation/        DeviceListModel, TelemetryViewModel and Qt Quick components
@@ -66,6 +66,12 @@ Worker thread                                 v      |
 `DeviceFleet` creates a transport, service and view model for each entry in the catalog in `src/app/DeviceFleet.cpp`. Keep UUIDs unique and stable across releases. All sessions share one writer and restore their own telemetry and alarms by UUID. The dashboard binds to the selected view model through `DeviceListModel`. Switching devices preserves thresholds and monitoring state for the session. On restart, all devices start with an 80 °C threshold.
 
 `MonitoringService` coordinates telemetry and alarms through application-layer interfaces. Infrastructure adapters implement the ports, keeping transport and storage implementation details outside the view model and core monitoring logic.
+
+### Device configuration and state
+
+`DeviceConfig` contains the stable UUID, display name, equipment type, description, transport type and enabled flag. The catalog is compiled into the application. Only the simulator is implemented. MQTT entries are skipped with a warning. A disabled simulator remains visible and can load its history, but cannot start monitoring.
+
+`DeviceState` holds the connection status and `lastSeen`, the UTC time when the service received the latest live sample of any metric. It starts unset each session and survives a stop. The dashboard's “Last update” shows the temperature sample's own timestamp, which can come from restored history.
 
 ### Asynchronous persistence
 

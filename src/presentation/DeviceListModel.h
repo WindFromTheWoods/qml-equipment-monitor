@@ -23,6 +23,13 @@ public:
         DeviceNameRole = Qt::UserRole + 1,
         OnlineRole,
         AlarmActiveRole,
+        DeviceIdRole,
+        DeviceTypeRole,
+        DescriptionRole,
+        TransportTypeRole,
+        DeviceEnabledRole,
+        LastSeenRole,
+        StatusTextRole,
     };
 
     /** @brief The non-empty list references view models that must outlive this model. */

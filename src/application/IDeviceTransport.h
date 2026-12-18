@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include "domain/Device.h"
+#include "domain/DeviceState.h"
 #include "domain/TelemetrySample.h"
 
 #include <QObject>

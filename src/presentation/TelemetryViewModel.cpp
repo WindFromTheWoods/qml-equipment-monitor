@@ -8,22 +8,20 @@
 #include <QtGlobal>
 
 #include <optional>
-#include <utility>
 
 namespace equipment {
 
-TelemetryViewModel::TelemetryViewModel(
-    MonitoringService *monitoringService,
-    QString deviceName,
-    QString deviceType,
-    QObject *parent)
+TelemetryViewModel::TelemetryViewModel(MonitoringService *monitoringService, QObject *parent)
     : QObject(parent)
     , m_monitoringService(monitoringService)
-    , m_deviceName(std::move(deviceName))
-    , m_deviceType(std::move(deviceType))
 {
     Q_ASSERT(m_monitoringService != nullptr);
 
+    connect(
+        m_monitoringService,
+        &MonitoringService::lastSeenChanged,
+        this,
+        &TelemetryViewModel::lastSeenChanged);
     connect(
         m_monitoringService,
         &MonitoringService::sampleAccepted,
@@ -56,14 +54,40 @@ TelemetryViewModel::TelemetryViewModel(
         &TelemetryViewModel::setPersistenceErrorMessage);
 }
 
+QUuid TelemetryViewModel::deviceId() const
+{
+    return m_monitoringService->device().config.id;
+}
+
 QString TelemetryViewModel::deviceName() const
 {
-    return m_deviceName;
+    return m_monitoringService->device().config.name;
 }
 
 QString TelemetryViewModel::deviceType() const
 {
-    return m_deviceType;
+    return m_monitoringService->device().config.type;
+}
+
+QString TelemetryViewModel::description() const
+{
+    return m_monitoringService->device().config.description;
+}
+
+QString TelemetryViewModel::transportType() const
+{
+    return m_monitoringService->device().config.transportType == TransportType::MQTT
+        ? QStringLiteral("MQTT") : QStringLiteral("Simulator");
+}
+
+bool TelemetryViewModel::deviceEnabled() const noexcept
+{
+    return m_monitoringService->device().config.enabled;
+}
+
+QDateTime TelemetryViewModel::lastSeen() const
+{
+    return m_monitoringService->device().state.lastSeen;
 }
 
 double TelemetryViewModel::currentTemperature() const noexcept
@@ -93,6 +117,10 @@ bool TelemetryViewModel::online() const noexcept
 
 QString TelemetryViewModel::statusText() const
 {
+    if (!deviceEnabled()) {
+        return QStringLiteral("Disabled");
+    }
+
     switch (m_monitoringService->status()) {
     case DeviceStatus::Offline:
         return QStringLiteral("Disconnected");

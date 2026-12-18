@@ -197,7 +197,7 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     label: "Device"
                     value: root.viewModel.deviceName
-                    caption: root.viewModel.deviceType
+                    caption: root.viewModel.deviceType + " \u00b7 " + root.viewModel.transportType
                 }
 
                 StatusCard {
@@ -265,6 +265,7 @@ ApplicationWindow {
 
                     MonitoringControls {
                         objectName: "monitoringControls"
+                        enabled: root.viewModel.deviceEnabled
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         online: root.viewModel.online

@@ -49,12 +49,24 @@ void TestDeviceFleet::isolatesDevicesAcrossSelectionAndRestart()
         QCOMPARE(model.currentIndex(), 0);
         QCOMPARE(model.currentDevice(), devices[0]);
         QCOMPARE(devices[0]->deviceName(), QStringLiteral("Compressor A-17"));
+        QCOMPARE(devices[0]->deviceType(), QStringLiteral("Compressor"));
+        QCOMPARE(devices[1]->deviceType(), QStringLiteral("Pump"));
+        QCOMPARE(devices[2]->deviceType(), QStringLiteral("Motor"));
         const auto second = model.index(1, 0);
         QCOMPARE(second.data(DeviceListModel::DeviceNameRole).toString(), devices[1]->deviceName());
+        QCOMPARE(second.data(DeviceListModel::DeviceIdRole).toUuid(), devices[1]->deviceId());
+        QCOMPARE(second.data(DeviceListModel::DeviceTypeRole).toString(), QStringLiteral("Pump"));
+        QVERIFY(!second.data(DeviceListModel::DescriptionRole).toString().isEmpty());
+        QCOMPARE(second.data(DeviceListModel::TransportTypeRole).toString(), QStringLiteral("Simulator"));
+        QVERIFY(second.data(DeviceListModel::DeviceEnabledRole).toBool());
+        QVERIFY(!second.data(DeviceListModel::LastSeenRole).toDateTime().isValid());
 
         devices[2]->setAlarmThreshold(120);
         fleet.start();
+        QCOMPARE(second.data(DeviceListModel::LastSeenRole).toDateTime(), devices[1]->lastSeen());
         for (auto *device : devices) {
+            QVERIFY(device->deviceEnabled());
+            QVERIFY(device->lastSeen().isValid());
             QVERIFY(device->online());
             QCOMPARE(device->sampleCount(), 1);
         }
@@ -100,6 +112,7 @@ void TestDeviceFleet::isolatesDevicesAcrossSelectionAndRestart()
     const auto devices = restored.devices();
     QCOMPARE(devices.size(), series.size());
     for (qsizetype i = 0; i < devices.size(); ++i) {
+        QVERIFY(!devices[i]->lastSeen().isValid());
         QCOMPARE(devices[i]->temperatureSeries(), series[i]);
         QCOMPARE(devices[i]->sampleCount(), i == 1 ? 2 : 1);
     }

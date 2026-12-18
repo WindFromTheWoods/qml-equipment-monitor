@@ -10,6 +10,7 @@
 #include "application/IDeviceTransport.h"
 #include "application/ITelemetryRepository.h"
 #include "application/ITelemetryWriter.h"
+#include "domain/Device.h"
 
 #include <QObject>
 
@@ -34,7 +35,7 @@ public:
      * @param telemetryWriter Non-owning asynchronous writer pointer.
      * @param telemetryRepository Non-owning telemetry repository pointer.
      * @param alarmRepository Non-owning alarm repository pointer.
-     * @param deviceId Stable identifier of the monitored device.
+     * @param config Settings for this monitoring session.
      * @param alarmRule Initial rule evaluated for incoming samples.
      * @param parent Optional Qt object owner.
      */
@@ -43,9 +44,11 @@ public:
         ITelemetryWriter *telemetryWriter,
         ITelemetryRepository *telemetryRepository,
         IAlarmRepository *alarmRepository,
-        QUuid deviceId,
+        DeviceConfig config,
         AlarmRule alarmRule,
         QObject *parent = nullptr);
+
+    [[nodiscard]] const Device &device() const noexcept;
 
     /** @return The stable identifier of the monitored device. */
     [[nodiscard]] QUuid deviceId() const;
@@ -85,6 +88,9 @@ public:
     void acknowledgeAlarm();
 
 signals:
+    /** @brief A live measurement updated the UTC receipt time. */
+    void lastSeenChanged();
+
     /**
      * @brief Publishes a live sample after it is accepted by the service.
      * @param sample Accepted telemetry sample.
@@ -148,12 +154,11 @@ private:
     ITelemetryWriter *m_telemetryWriter; ///< Non-owning asynchronous writer pointer.
     ITelemetryRepository *m_telemetryRepository; ///< Non-owning telemetry storage pointer.
     IAlarmRepository *m_alarmRepository; ///< Non-owning alarm storage pointer.
-    QUuid m_deviceId; ///< Identifier accepted by this service instance.
+    Device m_device;
     AlarmEngine m_alarmEngine; ///< Stateless threshold evaluation service.
     AlarmRule m_alarmRule; ///< Rule evaluated for incoming telemetry.
     std::optional<TelemetrySample> m_lastSample; ///< Latest accepted sample.
     std::optional<Alarm> m_currentAlarm; ///< Current unresolved alarm.
-    DeviceStatus m_status{DeviceStatus::Offline}; ///< Current transport state.
 };
 
 } // namespace equipment

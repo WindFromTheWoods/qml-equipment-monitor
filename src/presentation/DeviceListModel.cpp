@@ -21,7 +21,11 @@ DeviceListModel::DeviceListModel(QList<TelemetryViewModel *> devices, QObject *p
         Q_ASSERT(device != nullptr);
         connect(device, &TelemetryViewModel::statusChanged, this, [this, row] {
             const auto item = index(row);
-            emit dataChanged(item, item, {OnlineRole});
+            emit dataChanged(item, item, {OnlineRole, StatusTextRole});
+        });
+        connect(device, &TelemetryViewModel::lastSeenChanged, this, [this, row] {
+            const auto item = index(row);
+            emit dataChanged(item, item, {LastSeenRole});
         });
         connect(device, &TelemetryViewModel::alarmChanged, this, [this, row] {
             const auto item = index(row);
@@ -50,6 +54,20 @@ QVariant DeviceListModel::data(const QModelIndex &index, int role) const
         return device->online();
     case AlarmActiveRole:
         return device->alarmActive();
+    case DeviceIdRole:
+        return device->deviceId();
+    case DeviceTypeRole:
+        return device->deviceType();
+    case DescriptionRole:
+        return device->description();
+    case TransportTypeRole:
+        return device->transportType();
+    case DeviceEnabledRole:
+        return device->deviceEnabled();
+    case LastSeenRole:
+        return device->lastSeen();
+    case StatusTextRole:
+        return device->statusText();
     default:
         return {};
     }
@@ -57,7 +75,18 @@ QVariant DeviceListModel::data(const QModelIndex &index, int role) const
 
 QHash<int, QByteArray> DeviceListModel::roleNames() const
 {
-    return {{DeviceNameRole, "deviceName"}, {OnlineRole, "online"}, {AlarmActiveRole, "alarmActive"}};
+    return {
+        {DeviceNameRole, "deviceName"},
+        {OnlineRole, "online"},
+        {AlarmActiveRole, "alarmActive"},
+        {DeviceIdRole, "deviceId"},
+        {DeviceTypeRole, "deviceType"},
+        {DescriptionRole, "description"},
+        {TransportTypeRole, "transportType"},
+        {DeviceEnabledRole, "deviceEnabled"},
+        {LastSeenRole, "lastSeen"},
+        {StatusTextRole, "statusText"},
+    };
 }
 
 int DeviceListModel::currentIndex() const noexcept

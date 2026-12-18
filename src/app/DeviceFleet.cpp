@@ -11,17 +11,17 @@ struct DeviceFleet::Session {
     MonitoringService service;
     TelemetryViewModel viewModel;
 
-    Session(const Device &device, ITelemetryWriter *writer,
+    Session(const DeviceConfig &config, ITelemetryWriter *writer,
             ITelemetryRepository *history, IAlarmRepository *alarms)
-        : transport(device)
-        , service(&transport, writer, history, alarms, device.id,
+        : transport(config.id)
+        , service(&transport, writer, history, alarms, config,
                   AlarmRule{
                       .metricKey = QStringLiteral("temperature"),
                       .operation = ComparisonOperation::GreaterThan,
                       .threshold = 80.0,
                       .severity = AlarmSeverity::Critical,
                   })
-        , viewModel(&service, device.name, device.type)
+        , viewModel(&service)
     {
     }
 };
@@ -30,15 +30,22 @@ DeviceFleet::DeviceFleet(
     ITelemetryWriter *writer, ITelemetryRepository *history, IAlarmRepository *alarms)
 {
     // These UUIDs are also the keys for persisted telemetry and alarms.
-    const Device catalog[] = {
+    const DeviceConfig catalog[] = {
         {QUuid(QStringLiteral("{9ad485f6-d455-4e19-92df-828aacdac061}")),
-         QStringLiteral("Compressor A-17"), QStringLiteral("Simulated sensor")},
+         QStringLiteral("Compressor A-17"), QStringLiteral("Compressor"),
+         QStringLiteral("Compressed air supply")},
         {QUuid(QStringLiteral("{6518a1b7-e095-4322-b0f4-f9f389744535}")),
-         QStringLiteral("Pump B-04"), QStringLiteral("Simulated sensor")},
+         QStringLiteral("Pump B-04"), QStringLiteral("Pump"),
+         QStringLiteral("Cooling water circulation")},
         {QUuid(QStringLiteral("{ae65db69-37ee-4bc3-9744-51f214517606}")),
-         QStringLiteral("Motor C-12"), QStringLiteral("Simulated sensor")},
+         QStringLiteral("Motor C-12"), QStringLiteral("Motor"),
+         QStringLiteral("Conveyor drive")},
     };
     for (const auto &device : catalog) {
+        if (device.transportType != TransportType::Simulator) {
+            qWarning() << "Unsupported transport for" << device.name;
+            continue;
+        }
         m_sessions.push_back(std::make_unique<Session>(device, writer, history, alarms));
     }
 }
