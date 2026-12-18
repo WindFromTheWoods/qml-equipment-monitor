@@ -45,6 +45,8 @@ Rectangle {
             color: Theme.primaryText
             font.pixelSize: 26
             font.weight: Font.DemiBold
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: 18
             elide: Text.ElideRight
             width: parent.width
         }
