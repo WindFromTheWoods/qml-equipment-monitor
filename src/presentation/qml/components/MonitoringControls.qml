@@ -17,21 +17,15 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: Theme.panelPadding
-        spacing: 7
+        anchors.margins: 16
+        spacing: 6
 
         Text {
-            text: "CONTROL"
+            text: "ALARM THRESHOLD"
             color: Theme.primaryText
             font.pixelSize: 12
             font.weight: Font.DemiBold
             font.letterSpacing: 0.8
-        }
-
-        Text {
-            text: "Alarm threshold"
-            color: Theme.secondaryText
-            font.pixelSize: 12
         }
 
         AppSpinBox {

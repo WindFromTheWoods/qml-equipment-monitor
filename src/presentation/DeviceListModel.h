@@ -18,6 +18,7 @@ class DeviceListModel final : public QAbstractListModel {
 
     Q_PROPERTY(int currentIndex READ currentIndex WRITE setCurrentIndex NOTIFY currentIndexChanged)
     Q_PROPERTY(QObject *currentDevice READ currentDevice NOTIFY currentDeviceChanged)
+    Q_PROPERTY(int onlineCount READ onlineCount NOTIFY onlineCountChanged)
 
 public:
     enum Roles {
@@ -57,11 +58,13 @@ public:
 
     [[nodiscard]] int currentIndex() const noexcept;
     [[nodiscard]] QObject *currentDevice() const noexcept;
+    [[nodiscard]] int onlineCount() const noexcept;
     void setCurrentIndex(int row);
 
 signals:
     void currentIndexChanged();
     void currentDeviceChanged();
+    void onlineCountChanged();
 
 private:
     struct Row {
@@ -70,9 +73,11 @@ private:
     };
 
     void observeDevice(int row);
+    void updateOnlineCount();
 
     QList<Row> m_rows;
     int m_currentIndex{-1};
+    int m_onlineCount{0};
 };
 
 } // namespace equipment

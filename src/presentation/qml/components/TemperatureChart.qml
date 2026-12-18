@@ -16,8 +16,8 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: Theme.panelPadding
-        spacing: 12
+        anchors.margins: 16
+        spacing: 6
 
         RowLayout {
             Layout.fillWidth: true
@@ -86,7 +86,7 @@ Rectangle {
                 const left = 42
                 const right = width - 12
                 const top = 10
-                const bottom = height - 28
+                const bottom = height - 12
                 const plotWidth = Math.max(1, right - left)
                 const plotHeight = Math.max(1, bottom - top)
 
@@ -112,10 +112,12 @@ Rectangle {
                 ctx.beginPath()
                 ctx.strokeStyle = Theme.warning
                 ctx.lineWidth = 1.5
+                ctx.setLineDash([8, 5])
                 ctx.moveTo(left, thresholdY)
                 ctx.lineTo(right, thresholdY)
                 ctx.stroke()
 
+                ctx.setLineDash([])
                 if (values.length < 2)
                     return
 

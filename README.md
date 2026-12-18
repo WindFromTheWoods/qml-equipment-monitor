@@ -8,7 +8,7 @@
 
 A cross-platform desktop application for industrial equipment monitoring, built with modern C++, Qt 6 and QML. It combines live telemetry visualization, persistent alarm management and asynchronous SQLite storage in a layered architecture.
 
-Version 1.2.0 monitors three simulated devices concurrently. Select Compressor A-17, Pump B-04 or Motor C-12 in the header to view its chart and control its monitoring. A red dot indicates an unresolved alarm, including on devices in the background. The transport abstraction provides a foundation for integrating real industrial devices without coupling their communication protocols to the UI.
+Version 1.2.0 monitors three simulated devices concurrently. Select Compressor A-17, Pump B-04 or Motor C-12 in the sidebar to view its chart and control its monitoring. The header counts all online devices, including those in alarm. A red dot indicates an unresolved alarm, including on devices in the background. The transport abstraction provides a foundation for integrating real industrial devices without coupling their communication protocols to the UI.
 
 ![Equipment Monitor — live telemetry dashboard](docs/screenshots/dashboard.png)
 
@@ -41,7 +41,7 @@ src/
   infrastructure/      Transport, asynchronous writer, SQLite adapters
   presentation/        DeviceListModel, TelemetryViewModel and Qt Quick components
     qml/
-      components/      StatusCard, TemperatureChart, AlarmPanel, MonitoringControls
+      components/      DeviceSidebar, StatusCard, TemperatureChart, AlarmPanel, MonitoringControls
       theme/           Shared visual theme
       Main.qml
 tests/                Qt Test unit and integration tests

@@ -116,6 +116,7 @@ endforeach()
 
 set(dashboard_qml_files
     src/presentation/qml/Main.qml
+    src/presentation/qml/components/DeviceSidebar.qml
     src/presentation/qml/components/StatusCard.qml
     src/presentation/qml/components/TemperatureChart.qml
     src/presentation/qml/components/AlarmPanel.qml

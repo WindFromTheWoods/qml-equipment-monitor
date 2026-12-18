@@ -18,8 +18,8 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: Theme.panelPadding
-        spacing: 12
+        anchors.margins: 16
+        spacing: 6
 
         RowLayout {
             Layout.fillWidth: true
@@ -49,7 +49,7 @@ Rectangle {
                   ? "Temperature exceeds the threshold. No active alarm recorded."
                   : panel.message
             color: Theme.primaryText
-            font.pixelSize: 17
+            font.pixelSize: 15
             font.weight: Font.Medium
             wrapMode: Text.WordWrap
         }

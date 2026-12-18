@@ -59,6 +59,8 @@ void TestDeviceFleet::updatesOnlyAffectedRowsAndRoles()
     QSignalSpy changed(&model, &Model::dataChanged);
     QSignalSpy reset(&model, &Model::modelReset);
     QSignalSpy selection(&model, &Model::currentDeviceChanged);
+    QSignalSpy onlineChanges(&model, &Model::onlineCountChanged);
+    QCOMPARE(model.onlineCount(), 0);
     QCOMPARE(model.currentIndex(), -1);
     QVERIFY(!model.currentDevice());
     QVERIFY(!model.insertDevice(0, nullptr));
@@ -72,12 +74,16 @@ void TestDeviceFleet::updatesOnlyAffectedRowsAndRoles()
     QCOMPARE(selection.count(), 1);
 
     devices[0]->startMonitoring();
+    QCOMPARE(model.onlineCount(), 1);
+    QCOMPARE(onlineChanges.count(), 1);
     QVERIFY(!changed.isEmpty());
     for (const auto &event : changed) {
         QCOMPARE(event[0].toModelIndex(), model.index(0));
         QCOMPARE(event[1].toModelIndex(), model.index(0));
     }
     devices[0]->stopMonitoring();
+    QCOMPARE(model.onlineCount(), 0);
+    QCOMPARE(onlineChanges.count(), 2);
     changed.clear();
 
     const auto pump = model.index(1);
@@ -110,6 +116,7 @@ void TestDeviceFleet::updatesOnlyAffectedRowsAndRoles()
     QVERIFY(model.removeRow(0));
     QCOMPARE(model.currentIndex(), 0);
     QCOMPARE(model.currentDevice(), devices[2]);
+    QCOMPARE(model.onlineCount(), 0);
     QCOMPARE(selection.count(), 2);
     changed.clear();
     devices[1]->stopMonitoring();
@@ -130,11 +137,24 @@ void TestDeviceFleet::updatesOnlyAffectedRowsAndRoles()
     QVERIFY(model.removeRow(0));
     {
         DeviceFleet temporary(&writer, &telemetry, &alarms);
+        temporary.devices().first()->startMonitoring();
         QVERIFY(model.insertDevice(0, temporary.devices().first()));
         QVERIFY(model.insertDevice(1, devices[1]));
+        QCOMPARE(model.onlineCount(), 1);
     }
     QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(model.onlineCount(), 0);
     QCOMPARE(model.currentDevice(), devices[1]);
+    QVERIFY(model.insertDevice(1, devices[2]));
+    devices[1]->setAlarmThreshold(40);
+    devices[1]->startMonitoring();
+    const auto previousSamples = devices[1]->sampleCount();
+    onlineChanges.clear();
+    model.setCurrentIndex(1);
+    QTRY_VERIFY(devices[1]->sampleCount() > previousSamples && devices[1]->alarmActive());
+    QCOMPARE(model.currentDevice(), devices[2]);
+    QCOMPARE(model.onlineCount(), 1);
+    QVERIFY(onlineChanges.isEmpty());
     QVERIFY(reset.isEmpty());
 }
 
@@ -177,6 +197,7 @@ void TestDeviceFleet::isolatesDevicesAcrossSelectionAndRestart()
 
         devices[2]->setAlarmThreshold(120);
         fleet.start();
+        QCOMPARE(model.onlineCount(), 3);
         QCOMPARE(second.data(DeviceListModel::LastSeenRole).toDateTime(), devices[1]->lastSeen());
         for (auto *device : devices) {
             QVERIFY(device->deviceEnabled());
@@ -194,6 +215,7 @@ void TestDeviceFleet::isolatesDevicesAcrossSelectionAndRestart()
         QVERIFY(selected);
         QCOMPARE(second.data(DeviceListModel::OnlineRole), QVariant(true));
         selected->stopMonitoring();
+        QCOMPARE(model.onlineCount(), 2);
         QCOMPARE(second.data(DeviceListModel::OnlineRole), QVariant(false));
         QVERIFY(!selected->online());
         QVERIFY(devices[0]->online());

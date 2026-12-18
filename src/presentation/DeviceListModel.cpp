@@ -22,7 +22,9 @@ DeviceListModel::DeviceListModel(QList<TelemetryViewModel *> devices, QObject *p
                 for (int row = first; row <= last; ++row) {
                     observeDevice(row);
                 }
+                updateOnlineCount();
             });
+    connect(this, &QAbstractItemModel::rowsRemoved, this, &DeviceListModel::updateOnlineCount);
     m_rows.reserve(devices.size());
     for (auto *device : std::as_const(devices)) {
         insertDevice(rowCount(), device);
@@ -194,6 +196,9 @@ void DeviceListModel::observeDevice(int row)
                     changed.append(role);
                 }
             }
+            if (changed.contains(OnlineRole)) {
+                updateOnlineCount();
+            }
             if (!changed.isEmpty()) {
                 emit dataChanged(item, item, changed);
             }
@@ -203,6 +208,22 @@ void DeviceListModel::observeDevice(int row)
     watch(&TelemetryViewModel::telemetryChanged, {TemperatureRole});
     watch(&TelemetryViewModel::lastSeenChanged, {LastSeenRole});
     watch(&TelemetryViewModel::alarmChanged, {AlarmStateRole, AlarmActiveRole});
+}
+
+void DeviceListModel::updateOnlineCount()
+{
+    const auto count = std::count_if(m_rows.cbegin(), m_rows.cend(), [](const Row &row) {
+        return row.device && row.device->online();
+    });
+    if (count != m_onlineCount) {
+        m_onlineCount = static_cast<int>(count);
+        emit onlineCountChanged();
+    }
+}
+
+int DeviceListModel::onlineCount() const noexcept
+{
+    return m_onlineCount;
 }
 
 int DeviceListModel::currentIndex() const noexcept
