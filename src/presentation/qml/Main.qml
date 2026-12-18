@@ -21,6 +21,8 @@ ApplicationWindow {
     color: Theme.background
 
     required property var viewModel
+    readonly property color captionColor: Theme.header
+    readonly property color captionTextColor: Theme.primaryText
 
     readonly property bool unrecordedExcess: !viewModel.alarmActive
                                              && viewModel.sampleCount > 0
@@ -39,19 +41,9 @@ ApplicationWindow {
             anchors.rightMargin: 26
             spacing: 16
 
-            Rectangle {
-                Layout.preferredWidth: 38
-                Layout.preferredHeight: 38
-                radius: 10
-                color: Theme.logoBackground
-
-                Text {
-                    anchors.centerIn: parent
-                    text: "EM"
-                    color: Theme.cyan
-                    font.pixelSize: 13
-                    font.bold: true
-                }
+            Image {
+                source: "icons/application.svg"
+                sourceSize: Qt.size(40, 40)
             }
 
             ColumnLayout {
@@ -127,8 +119,10 @@ ApplicationWindow {
                 font.pixelSize: 14
             }
 
-            Button {
+            AppButton {
                 text: "Dismiss"
+                tone: AppButton.Quiet
+                icon.source: "icons/close.svg"
                 onClicked: root.viewModel.dismissPersistenceError()
             }
         }

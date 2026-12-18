@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
 Rectangle {
@@ -57,8 +56,10 @@ Rectangle {
 
         Item { Layout.fillHeight: true }
 
-        Button {
+        AppButton {
             objectName: "acknowledgeButton"
+            tone: AppButton.Outline
+            icon.source: "icons/check.svg"
             Layout.fillWidth: true
             text: panel.acknowledged
                   ? "Acknowledged"

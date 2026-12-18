@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
 Rectangle {
@@ -19,7 +18,7 @@ Rectangle {
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: Theme.panelPadding
-        spacing: 10
+        spacing: 7
 
         Text {
             text: "CONTROL"
@@ -30,25 +29,28 @@ Rectangle {
         }
 
         Text {
-            text: "Alarm threshold, °C"
+            text: "Alarm threshold"
             color: Theme.secondaryText
             font.pixelSize: 12
         }
 
-        SpinBox {
+        AppSpinBox {
             objectName: "thresholdInput"
             Layout.fillWidth: true
             from: 40
             to: 120
-            editable: true
+            suffix: "°C"
+            Accessible.name: "Alarm threshold in degrees Celsius"
             value: Math.round(controls.threshold)
             onValueModified: controls.thresholdEdited(value)
         }
 
         Item { Layout.fillHeight: true }
 
-        Button {
+        AppButton {
             objectName: "monitoringButton"
+            tone: controls.online ? AppButton.Stop : AppButton.Primary
+            icon.source: controls.online ? "icons/stop.svg" : "icons/play.svg"
             Layout.fillWidth: true
             text: controls.online ? "Stop monitoring" : "Start monitoring"
             onClicked: {

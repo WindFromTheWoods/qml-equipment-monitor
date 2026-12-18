@@ -84,7 +84,30 @@ target_link_libraries(equipment_presentation PUBLIC
 
 qt_add_executable(equipment-monitor
     src/app/main.cpp
+    src/presentation/platform/WindowStyle.cpp
+    src/presentation/platform/WindowStyle.h
 )
+
+if(WIN32)
+    target_sources(equipment-monitor PRIVATE resources/application.rc)
+    target_include_directories(equipment-monitor PRIVATE resources)
+    target_link_libraries(equipment-monitor PRIVATE dwmapi)
+endif()
+
+set(dashboard_icons
+    resources/icons/application.svg
+    resources/icons/application.png
+    resources/icons/check.svg
+    resources/icons/close.svg
+    resources/icons/minus.svg
+    resources/icons/play.svg
+    resources/icons/plus.svg
+    resources/icons/stop.svg
+)
+foreach(icon_file IN LISTS dashboard_icons)
+    get_filename_component(icon_name "${icon_file}" NAME)
+    set_source_files_properties("${icon_file}" PROPERTIES QT_RESOURCE_ALIAS "icons/${icon_name}")
+endforeach()
 
 set(dashboard_qml_files
     src/presentation/qml/Main.qml
@@ -92,6 +115,8 @@ set(dashboard_qml_files
     src/presentation/qml/components/TemperatureChart.qml
     src/presentation/qml/components/AlarmPanel.qml
     src/presentation/qml/components/MonitoringControls.qml
+    src/presentation/qml/controls/AppButton.qml
+    src/presentation/qml/controls/AppSpinBox.qml
     src/presentation/qml/theme/Theme.qml
 )
 foreach(qml_file IN LISTS dashboard_qml_files)
@@ -106,6 +131,7 @@ qt_add_qml_module(equipment-monitor
     URI EquipmentMonitor
     VERSION 1.0
     QML_FILES ${dashboard_qml_files}
+    RESOURCES ${dashboard_icons}
 )
 
 target_link_libraries(equipment-monitor PRIVATE

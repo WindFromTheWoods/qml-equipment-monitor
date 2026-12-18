@@ -10,12 +10,14 @@
 #include "infrastructure/SqliteDatabase.h"
 #include "infrastructure/SqliteTelemetryRepository.h"
 #include "presentation/TelemetryViewModel.h"
+#include "presentation/platform/WindowStyle.h"
 
 #include <QCommandLineParser>
 #include <QDateTime>
 #include <QDebug>
 #include <QDir>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QStandardPaths>
 #include <QVariantMap>
@@ -33,6 +35,8 @@ int main(int argc, char *argv[])
     QGuiApplication application(argc, argv);
     QGuiApplication::setApplicationName(QStringLiteral("Equipment Monitor"));
     QGuiApplication::setOrganizationName(QStringLiteral("Equipment Monitor"));
+    QGuiApplication::setWindowIcon(
+        QIcon(QStringLiteral(":/qt/qml/EquipmentMonitor/icons/application.png")));
 
     QCommandLineParser parser;
     parser.addHelpOption();
@@ -125,6 +129,12 @@ int main(int argc, char *argv[])
         Qt::QueuedConnection);
 
     engine.loadFromModule(QStringLiteral("EquipmentMonitor"), QStringLiteral("Main"));
+    if (auto *window = qobject_cast<QWindow *>(engine.rootObjects().value(0))) {
+        equipment::applyWindowStyle(
+            window,
+            window->property("captionColor").value<QColor>(),
+            window->property("captionTextColor").value<QColor>());
+    }
     monitoringService.start();
 
     return application.exec();
