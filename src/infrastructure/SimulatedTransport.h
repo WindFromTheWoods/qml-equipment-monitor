@@ -24,10 +24,11 @@ class SimulatedTransport final : public IDeviceTransport {
 
 public:
     /**
-     * @brief Creates a stopped simulator for a virtual compressor.
+     * @brief Creates a stopped simulator for a virtual device.
+     * @param device Stable identity and metadata for this simulator.
      * @param parent Optional Qt object owner.
      */
-    explicit SimulatedTransport(QObject *parent = nullptr);
+    explicit SimulatedTransport(const Device &device, QObject *parent = nullptr);
 
     /** @brief Connects the simulated device and begins publishing samples. */
     void start() override;
@@ -47,7 +48,8 @@ private:
 
     QTimer m_timer; ///< Controls the telemetry publication interval.
     Device m_device; ///< Metadata and current state of the virtual device.
-    int m_sampleIndex{0}; ///< Monotonic position in the generated waveform.
+    const double m_phase; ///< Offset the cycles while starting below the default threshold.
+    quint64 m_sampleIndex{0}; ///< Monotonic position in the generated waveform.
 };
 
 } // namespace equipment

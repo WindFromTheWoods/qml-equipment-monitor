@@ -11,18 +11,16 @@
 #include <QRandomGenerator>
 
 #include <cmath>
+#include <numbers>
 
 namespace equipment {
 
-SimulatedTransport::SimulatedTransport(QObject *parent)
+SimulatedTransport::SimulatedTransport(const Device &device, QObject *parent)
     : IDeviceTransport(parent)
-    , m_device{
-          .id = QUuid(QStringLiteral("{9ad485f6-d455-4e19-92df-828aacdac061}")),
-          .name = QStringLiteral("Compressor A-17"),
-          .type = QStringLiteral("Simulated sensor"),
-          .status = DeviceStatus::Offline,
-      }
+    , m_device(device)
+    , m_phase(-QRandomGenerator::global()->generateDouble() * std::numbers::pi)
 {
+    m_device.status = DeviceStatus::Offline;
     m_timer.setInterval(500);
     m_timer.setTimerType(Qt::PreciseTimer);
 
@@ -60,7 +58,7 @@ const Device &SimulatedTransport::device() const noexcept
 
 void SimulatedTransport::produceSample()
 {
-    const double wave = std::sin(static_cast<double>(m_sampleIndex) * 0.23);
+    const double wave = std::sin(static_cast<double>(m_sampleIndex) * 0.23 + m_phase);
     const double noise = (QRandomGenerator::global()->generateDouble() * 2.0) - 1.0;
     const double temperature = 72.0 + (13.0 * wave) + noise;
 

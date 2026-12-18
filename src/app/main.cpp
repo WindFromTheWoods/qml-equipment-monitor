@@ -3,13 +3,12 @@
  * @brief Composes and starts the Equipment Monitor desktop application.
  */
 
-#include "application/MonitoringService.h"
+#include "app/DeviceFleet.h"
 #include "infrastructure/AsyncTelemetryWriter.h"
-#include "infrastructure/SimulatedTransport.h"
 #include "infrastructure/SqliteAlarmRepository.h"
 #include "infrastructure/SqliteDatabase.h"
 #include "infrastructure/SqliteTelemetryRepository.h"
-#include "presentation/TelemetryViewModel.h"
+#include "presentation/DeviceListModel.h"
 #include "presentation/platform/WindowStyle.h"
 
 #include <QCommandLineParser>
@@ -86,39 +85,18 @@ int main(int argc, char *argv[])
     // History restoration can run before the worker finishes its first sweep.
     equipment::SqliteTelemetryRepository telemetryRepository(
         &database, QDateTime::currentDateTimeUtc().addDays(-retentionDays));
-    equipment::SimulatedTransport transport;
-    equipment::MonitoringService monitoringService(
-        &transport,
-        &telemetryWriter,
-        &telemetryRepository,
-        &alarmRepository,
-        transport.device().id,
-        equipment::AlarmRule{
-            .metricKey = QStringLiteral("temperature"),
-            .operation = equipment::ComparisonOperation::GreaterThan,
-            .threshold = 80.0,
-            .severity = equipment::AlarmSeverity::Critical,
-        });
-    equipment::TelemetryViewModel viewModel(
-        &monitoringService,
-        transport.device().name,
-        transport.device().type);
-
+    equipment::DeviceFleet fleet(&telemetryWriter, &telemetryRepository, &alarmRepository);
+    equipment::DeviceListModel deviceModel(fleet.devices());
     QObject::connect(
-        &monitoringService,
-        &equipment::MonitoringService::persistenceError,
+        &telemetryWriter,
+        &equipment::ITelemetryWriter::persistenceError,
         &application,
-        [](const QString &message) {
-            qWarning().noquote() << message;
-        });
-
-    if (!monitoringService.restoreHistory()) {
-        qWarning() << "The application will continue without restored history.";
-    }
+        [](const QString &message) { qWarning().noquote() << message; });
+    fleet.restoreHistory();
 
     QQmlApplicationEngine engine;
     engine.setInitialProperties(QVariantMap{
-        {QStringLiteral("viewModel"), QVariant::fromValue(&viewModel)},
+        {QStringLiteral("deviceModel"), QVariant::fromValue(&deviceModel)},
     });
 
     QObject::connect(
@@ -135,7 +113,7 @@ int main(int argc, char *argv[])
             window->property("captionColor").value<QColor>(),
             window->property("captionTextColor").value<QColor>());
     }
-    monitoringService.start();
+    fleet.start();
 
     return application.exec();
 }

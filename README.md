@@ -8,7 +8,7 @@
 
 A cross-platform desktop application for industrial equipment monitoring, built with modern C++, Qt 6 and QML. It combines live telemetry visualization, persistent alarm management and asynchronous SQLite storage in a layered architecture.
 
-The current version monitors a simulated compressor. The transport abstraction provides a foundation for integrating real industrial devices without coupling their communication protocols to the UI.
+Version 1.2.0 monitors three simulated devices concurrently. Select Compressor A-17, Pump B-04 or Motor C-12 in the header to view its chart and control its monitoring. A red dot indicates an unresolved alarm, including on devices in the background. The transport abstraction provides a foundation for integrating real industrial devices without coupling their communication protocols to the UI.
 
 ![Equipment Monitor — live telemetry dashboard](docs/screenshots/dashboard.png)
 
@@ -39,7 +39,7 @@ src/
   domain/              Device, TelemetrySample, Alarm, AlarmRule
   application/         MonitoringService, AlarmEngine, AlarmWrite, ports
   infrastructure/      Transport, asynchronous writer, SQLite adapters
-  presentation/        TelemetryViewModel and Qt Quick components
+  presentation/        DeviceListModel, TelemetryViewModel and Qt Quick components
     qml/
       components/      StatusCard, TemperatureChart, AlarmPanel, MonitoringControls
       theme/           Shared visual theme
@@ -62,6 +62,8 @@ Worker thread                                 v      |
                                               |
                                    Worker-local connection
 ```
+
+`DeviceFleet` creates a transport, service and view model for each entry in the catalog in `src/app/DeviceFleet.cpp`. Keep UUIDs unique and stable across releases. All sessions share one writer and restore their own telemetry and alarms by UUID. The dashboard binds to the selected view model through `DeviceListModel`. Switching devices preserves thresholds and monitoring state for the session. On restart, all devices start with an 80 °C threshold.
 
 `MonitoringService` coordinates telemetry and alarms through application-layer interfaces. Infrastructure adapters implement the ports, keeping transport and storage implementation details outside the view model and core monitoring logic.
 
@@ -176,14 +178,14 @@ Open `build/docs/html/index.html`.
 - [x] Asynchronous writes and bounded queues
 - [x] Configurable retention and cleanup
 - [x] Unit and integration tests, cross-platform CI
-- [ ] Multi-device monitoring with QAbstractListModel
+- [x] Multi-device monitoring with QAbstractListModel
 - [ ] Real device transport (MQTT or Modbus TCP)
-- [ ] Per-device alarm configuration and history
+- [ ] Persist per-device thresholds and browse alarm history
 - [ ] Persistence metrics and performance benchmarks
 
 ## Current scope
 
-This is a personal engineering portfolio project and a working foundation for an industrial monitoring client. The current transport is simulated; real hardware integration, multi-device monitoring and remote device control are not yet implemented. It is not intended for safety-critical production use.
+This is a personal engineering portfolio project and a working foundation for an industrial monitoring client. The current transport is simulated; real hardware integration and remote device control are not yet implemented. It is not intended for safety-critical production use.
 
 ## Author and license
 

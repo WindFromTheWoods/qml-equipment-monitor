@@ -7,6 +7,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 
 ApplicationWindow {
@@ -20,7 +21,8 @@ ApplicationWindow {
     title: "Equipment Monitor"
     color: Theme.background
 
-    required property var viewModel
+    required property var deviceModel
+    readonly property var viewModel: deviceModel.currentDevice
     readonly property color captionColor: Theme.header
     readonly property color captionTextColor: Theme.primaryText
 
@@ -65,6 +67,52 @@ ApplicationWindow {
             }
 
             Item { Layout.fillWidth: true }
+
+            Repeater {
+                model: root.deviceModel
+
+                delegate: Basic.Button {
+                    id: selector
+
+                    required property int index
+                    required property string deviceName
+                    required property bool online
+                    required property bool alarmActive
+                    readonly property bool selected: index === root.deviceModel.currentIndex
+
+                    objectName: "deviceSelector" + index
+                    Accessible.name: deviceName + (online ? ", online" : ", offline")
+                                     + (alarmActive ? ", alarm" : "")
+                    Accessible.checked: selected
+                    padding: 12
+                    onClicked: root.deviceModel.currentIndex = index
+
+                    background: Rectangle {
+                        radius: Theme.controlRadius
+                        color: selector.selected || selector.hovered ? Theme.panelBorder : Theme.header
+                        border.color: selector.visualFocus ? Theme.primaryText
+                                      : selector.selected ? Theme.cyan : Theme.inputBorder
+                    }
+
+                    contentItem: Row {
+                        spacing: 8
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 8
+                            height: 8
+                            radius: 4
+                            color: selector.alarmActive ? Theme.danger
+                                   : selector.online ? Theme.cyan : Theme.disabledText
+                        }
+                        Text {
+                            text: selector.deviceName
+                            color: selector.selected ? Theme.primaryText : Theme.secondaryText
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                }
+            }
 
             Rectangle {
                 implicitWidth: statusRow.implicitWidth + 26
@@ -176,7 +224,8 @@ ApplicationWindow {
                     label: "Status"
                     value: root.unrecordedExcess ? "Above threshold"
                            : root.viewModel.alarmActive ? "Alarm" : "Normal"
-                    caption: root.viewModel.alarmAcknowledged ? "Acknowledged" : "Monitoring active"
+                    caption: root.viewModel.alarmAcknowledged ? "Acknowledged"
+                             : root.viewModel.online ? "Monitoring active" : "Monitoring stopped"
                     accent: root.alarmColor
                 }
             }

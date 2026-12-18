@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(EquipmentMonitor
-    VERSION 0.1.0
+    VERSION 1.2.0
     DESCRIPTION "Desktop equipment telemetry monitor"
     LANGUAGES CXX
 )
@@ -71,6 +71,8 @@ target_link_libraries(equipment_infrastructure PUBLIC
 )
 
 qt_add_library(equipment_presentation STATIC
+    src/presentation/DeviceListModel.cpp
+    src/presentation/DeviceListModel.h
     src/presentation/TelemetryViewModel.cpp
     src/presentation/TelemetryViewModel.h
 )
@@ -81,6 +83,9 @@ target_link_libraries(equipment_presentation PUBLIC
     equipment_application
     Qt6::Core
 )
+
+add_library(equipment_fleet STATIC src/app/DeviceFleet.cpp src/app/DeviceFleet.h)
+target_link_libraries(equipment_fleet PUBLIC equipment_infrastructure equipment_presentation)
 
 qt_add_executable(equipment-monitor
     src/app/main.cpp
@@ -135,8 +140,7 @@ qt_add_qml_module(equipment-monitor
 )
 
 target_link_libraries(equipment-monitor PRIVATE
-    equipment_infrastructure
-    equipment_presentation
+    equipment_fleet
     Qt6::Gui
     Qt6::Quick
     Qt6::QuickControls2
@@ -145,6 +149,10 @@ target_link_libraries(equipment-monitor PRIVATE
 set_target_properties(equipment-monitor PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
+
+qt_add_executable(test_device_fleet tests/test_device_fleet.cpp)
+target_link_libraries(test_device_fleet PRIVATE equipment_fleet Qt6::Test)
+add_test(NAME DeviceFleet COMMAND test_device_fleet)
 
 qt_add_executable(test_alarm_engine
     tests/test_alarm_engine.cpp
