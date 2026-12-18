@@ -1,0 +1,37 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate-version:
+    name: Validate release version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out tagged commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify CMake version matches tag
+        run: bash .github/scripts/verify-version.sh "$GITHUB_REF_NAME"
+
+  build:
+    needs: validate-version
+    uses: ./.github/workflows/build-and-test.yml
+
+  publish:
+    needs: build
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/publish-release.yml
