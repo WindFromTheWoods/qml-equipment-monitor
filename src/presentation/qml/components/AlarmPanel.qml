@@ -32,7 +32,7 @@ Rectangle {
             }
 
             Text {
-                text: panel.unrecordedExcess ? "ABOVE THRESHOLD"
+                text: panel.unrecordedExcess ? "RULE MATCHED"
                       : panel.alarmActive ? "ACTIVE ALARM" : "NO ACTIVE ALARMS"
                 color: panel.alarmColor
                 font.pixelSize: 12
@@ -46,7 +46,7 @@ Rectangle {
         Text {
             Layout.fillWidth: true
             text: panel.unrecordedExcess
-                  ? "Temperature exceeds the threshold. No active alarm recorded."
+                  ? "Temperature matches the rule. No active alarm recorded."
                   : panel.message
             color: Theme.primaryText
             font.pixelSize: 15

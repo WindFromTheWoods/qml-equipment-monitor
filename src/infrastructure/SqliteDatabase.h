@@ -43,6 +43,9 @@ public:
      */
     bool open(QString *errorMessage = nullptr);
 
+    /** Keeps the normal startup timeout during migrations, then limits interactive lock waits. */
+    bool openForUi(QString *errorMessage = nullptr);
+
     /** @return `true` when the underlying SQLite connection is open. */
     [[nodiscard]] bool isOpen() const;
 

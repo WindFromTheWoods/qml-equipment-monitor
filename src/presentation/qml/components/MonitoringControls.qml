@@ -6,6 +6,7 @@ Rectangle {
 
     required property bool online
     required property real threshold
+    required property bool ruleEnabled
 
     signal thresholdEdited(int value)
     signal startRequested()
@@ -30,13 +31,19 @@ Rectangle {
 
         AppSpinBox {
             objectName: "thresholdInput"
+            enabled: controls.ruleEnabled
             Layout.fillWidth: true
             from: 40
             to: 120
             suffix: "°C"
             Accessible.name: "Alarm threshold in degrees Celsius"
             value: Math.round(controls.threshold)
-            onValueModified: controls.thresholdEdited(value)
+            onValueModified: {
+                controls.thresholdEdited(value)
+                // A failed save leaves the committed threshold unchanged.
+                if (value !== Math.round(controls.threshold))
+                    value = Qt.binding(() => Math.round(controls.threshold))
+            }
         }
 
         Item { Layout.fillHeight: true }

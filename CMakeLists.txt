@@ -35,6 +35,8 @@ qt_add_library(equipment_application STATIC
     src/application/AlarmWrite.cpp
     src/application/AlarmWrite.h
     src/application/IAlarmRepository.h
+    src/application/IAlarmRuleRepository.h
+    src/application/IDeviceRepository.h
     src/application/IDeviceTransport.h
     src/application/ITelemetryRepository.h
     src/application/ITelemetryWriter.h
@@ -56,6 +58,10 @@ qt_add_library(equipment_infrastructure STATIC
     src/infrastructure/SimulatedTransport.h
     src/infrastructure/SqliteAlarmRepository.cpp
     src/infrastructure/SqliteAlarmRepository.h
+    src/infrastructure/SqliteAlarmRuleRepository.cpp
+    src/infrastructure/SqliteAlarmRuleRepository.h
+    src/infrastructure/SqliteDeviceRepository.cpp
+    src/infrastructure/SqliteDeviceRepository.h
     src/infrastructure/SqliteDatabase.cpp
     src/infrastructure/SqliteDatabase.h
     src/infrastructure/SqliteTelemetryRepository.cpp

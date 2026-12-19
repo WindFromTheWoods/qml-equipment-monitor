@@ -104,6 +104,24 @@ bool SqliteDatabase::open(QString *errorMessage)
     return true;
 }
 
+bool SqliteDatabase::openForUi(QString *errorMessage)
+{
+    if (!open(errorMessage)) {
+        return false;
+    }
+
+    QSqlQuery query(m_database);
+    if (!query.exec(QStringLiteral("PRAGMA busy_timeout = 100"))) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("Cannot configure the UI lock timeout: %1")
+                                .arg(query.lastError().text());
+        }
+        m_database.close();
+        return false;
+    }
+    return true;
+}
+
 bool SqliteDatabase::isOpen() const
 {
     return m_database.isValid() && m_database.isOpen();
@@ -176,7 +194,41 @@ bool SqliteDatabase::migrate(QString *errorMessage)
         QStringLiteral("CREATE INDEX idx_telemetry_time ON telemetry_samples(timestamp_utc)"),
     };
 
-    const QList<QStringList> migrations{initialSchema, retentionIndex};
+    // Keep the original UUIDs so existing history remains linked after upgrade.
+    // Seed only as part of this migration, even if the user later removes every device.
+    const QStringList configuration{
+        QStringLiteral(
+            "CREATE TABLE devices ("
+            "id TEXT NOT NULL PRIMARY KEY, "
+            "name TEXT NOT NULL CHECK(length(trim(name)) > 0), "
+            "type TEXT NOT NULL CHECK(length(trim(type)) > 0), "
+            "description TEXT NOT NULL DEFAULT '', "
+            "enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)), "
+            "transport_type INTEGER NOT NULL CHECK(transport_type IN (0,1)))"),
+        QStringLiteral(
+            "CREATE TABLE alarm_rules ("
+            "id INTEGER PRIMARY KEY, "
+            "device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE, "
+            "metric_key TEXT NOT NULL CHECK(length(trim(metric_key)) > 0), "
+            "threshold REAL NOT NULL CHECK(typeof(threshold) = 'real'), "
+            "comparison INTEGER NOT NULL CHECK(comparison IN (0,1,2,3)), "
+            "severity INTEGER NOT NULL CHECK(severity IN (0,1,2)), "
+            "enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)), "
+            "UNIQUE(device_id, metric_key))"),
+        QStringLiteral(
+            "INSERT INTO devices(id,name,type,description,transport_type) VALUES "
+            "('9ad485f6-d455-4e19-92df-828aacdac061','Compressor A-17','Compressor',"
+            "'Compressed air supply',0),"
+            "('6518a1b7-e095-4322-b0f4-f9f389744535','Pump B-04','Pump',"
+            "'Cooling water circulation',0),"
+            "('ae65db69-37ee-4bc3-9744-51f214517606','Motor C-12','Motor',"
+            "'Conveyor drive',0)"),
+        QStringLiteral(
+            "INSERT INTO alarm_rules(device_id,metric_key,threshold,comparison,severity) "
+            "SELECT id,'temperature',80.0,0,2 FROM devices"),
+    };
+
+    const QList<QStringList> migrations{initialSchema, retentionIndex, configuration};
     if (currentVersion >= migrations.size()) {
         return true;
     }

@@ -18,12 +18,14 @@ MonitoringService::MonitoringService(
     IAlarmRepository *alarmRepository,
     DeviceConfig config,
     AlarmRule alarmRule,
+    IAlarmRuleRepository *rules,
     QObject *parent)
     : QObject(parent)
     , m_transport(transport)
     , m_telemetryWriter(telemetryWriter)
     , m_telemetryRepository(telemetryRepository)
     , m_alarmRepository(alarmRepository)
+    , m_rules(rules)
     , m_device{std::move(config), {}}
     , m_alarmRule(std::move(alarmRule))
 {
@@ -73,6 +75,11 @@ DeviceStatus MonitoringService::status() const noexcept
 AlarmRule MonitoringService::alarmRule() const
 {
     return m_alarmRule;
+}
+
+bool MonitoringService::alarmConditionMet() const
+{
+    return m_lastSample && m_alarmEngine.matches(*m_lastSample, m_alarmRule);
 }
 
 const std::optional<TelemetrySample> &MonitoringService::lastSample() const noexcept
@@ -138,13 +145,20 @@ void MonitoringService::stop()
     m_transport->stop();
 }
 
-void MonitoringService::setAlarmRule(const AlarmRule &alarmRule)
+bool MonitoringService::setAlarmRule(const AlarmRule &alarmRule)
 {
     if (m_alarmRule.metricKey == alarmRule.metricKey
         && m_alarmRule.operation == alarmRule.operation
         && qFuzzyCompare(m_alarmRule.threshold, alarmRule.threshold)
-        && m_alarmRule.severity == alarmRule.severity) {
-        return;
+        && m_alarmRule.severity == alarmRule.severity
+        && m_alarmRule.enabled == alarmRule.enabled) {
+        return true;
+    }
+
+    QString error;
+    if (m_rules && !m_rules->save(deviceId(), alarmRule, &error)) {
+        emit persistenceError(error);
+        return false;
     }
 
     m_alarmRule = alarmRule;
@@ -153,6 +167,7 @@ void MonitoringService::setAlarmRule(const AlarmRule &alarmRule)
     if (m_lastSample.has_value()) {
         evaluateAlarm(*m_lastSample);
     }
+    return true;
 }
 
 void MonitoringService::acknowledgeAlarm()

@@ -56,6 +56,9 @@ class TelemetryViewModel final : public QObject {
     /** @brief Configurable high-temperature alarm threshold. */
     Q_PROPERTY(double alarmThreshold READ alarmThreshold WRITE setAlarmThreshold NOTIFY thresholdChanged)
 
+    Q_PROPERTY(bool ruleEnabled READ ruleEnabled NOTIFY thresholdChanged)
+    Q_PROPERTY(bool alarmConditionMet READ alarmConditionMet NOTIFY alarmConditionChanged)
+
     /** @brief Indicates whether an unresolved alarm exists. */
     Q_PROPERTY(bool alarmActive READ alarmActive NOTIFY alarmChanged)
 
@@ -107,6 +110,8 @@ public:
 
     /** @return `true` when an unresolved temperature alarm exists. */
     [[nodiscard]] bool alarmActive() const noexcept;
+    [[nodiscard]] bool ruleEnabled() const;
+    [[nodiscard]] bool alarmConditionMet() const;
 
     /** @return `true` when the active alarm was acknowledged by an operator. */
     [[nodiscard]] bool alarmAcknowledged() const noexcept;
@@ -148,6 +153,7 @@ signals:
 
     /** @brief Notifies QML that the alarm threshold changed. */
     void thresholdChanged();
+    void alarmConditionChanged();
 
     /** @brief Notifies QML that the active alarm state changed. */
     void alarmChanged();

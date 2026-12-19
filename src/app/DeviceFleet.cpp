@@ -11,16 +11,10 @@ struct DeviceFleet::Session {
     MonitoringService service;
     TelemetryViewModel viewModel;
 
-    Session(const DeviceConfig &config, ITelemetryWriter *writer,
-            ITelemetryRepository *history, IAlarmRepository *alarms)
+    Session(const DeviceConfig &config, const AlarmRule &rule, IAlarmRuleRepository &rules,
+            ITelemetryWriter *writer, ITelemetryRepository *history, IAlarmRepository *alarms)
         : transport(config.id)
-        , service(&transport, writer, history, alarms, config,
-                  AlarmRule{
-                      .metricKey = QStringLiteral("temperature"),
-                      .operation = ComparisonOperation::GreaterThan,
-                      .threshold = 80.0,
-                      .severity = AlarmSeverity::Critical,
-                  })
+        , service(&transport, writer, history, alarms, config, rule, &rules)
         , viewModel(&service)
     {
     }
@@ -28,26 +22,42 @@ struct DeviceFleet::Session {
 
 DeviceFleet::DeviceFleet(
     ITelemetryWriter *writer, ITelemetryRepository *history, IAlarmRepository *alarms)
+    : m_writer(writer)
+    , m_history(history)
+    , m_alarms(alarms)
 {
-    // These UUIDs are also the keys for persisted telemetry and alarms.
-    const DeviceConfig catalog[] = {
-        {QUuid(QStringLiteral("{9ad485f6-d455-4e19-92df-828aacdac061}")),
-         QStringLiteral("Compressor A-17"), QStringLiteral("Compressor"),
-         QStringLiteral("Compressed air supply")},
-        {QUuid(QStringLiteral("{6518a1b7-e095-4322-b0f4-f9f389744535}")),
-         QStringLiteral("Pump B-04"), QStringLiteral("Pump"),
-         QStringLiteral("Cooling water circulation")},
-        {QUuid(QStringLiteral("{ae65db69-37ee-4bc3-9744-51f214517606}")),
-         QStringLiteral("Motor C-12"), QStringLiteral("Motor"),
-         QStringLiteral("Conveyor drive")},
-    };
-    for (const auto &device : catalog) {
+}
+
+bool DeviceFleet::loadConfiguration(
+    const IDeviceRepository &catalog, IAlarmRuleRepository &rules, QString &error)
+{
+    if (!m_sessions.empty()) {
+        error = QStringLiteral("Device sessions already initialized.");
+        return false;
+    }
+    const auto configs = catalog.devices(&error);
+    if (!error.isEmpty()) {
+        return false;
+    }
+
+    std::vector<std::unique_ptr<Session>> sessions;
+    for (const auto &device : configs) {
         if (device.transportType != TransportType::Simulator) {
             qWarning() << "Unsupported transport for" << device.name;
             continue;
         }
-        m_sessions.push_back(std::make_unique<Session>(device, writer, history, alarms));
+        const auto metric = QStringLiteral("temperature");
+        const auto rule = rules.rule(device.id, metric, &error);
+        if (!error.isEmpty()) {
+            return false;
+        }
+        // A missing rule must not silently enable alarms on the next launch.
+        const AlarmRule inactive{.metricKey = metric, .threshold = 80.0, .enabled = false};
+        sessions.push_back(std::make_unique<Session>(
+            device, rule.value_or(inactive), rules, m_writer, m_history, m_alarms));
     }
+    m_sessions.swap(sessions);
+    return true;
 }
 
 DeviceFleet::~DeviceFleet() = default;

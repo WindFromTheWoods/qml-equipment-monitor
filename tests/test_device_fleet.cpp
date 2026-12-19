@@ -6,13 +6,17 @@
 #include "app/DeviceFleet.h"
 #include "infrastructure/AsyncTelemetryWriter.h"
 #include "infrastructure/SqliteAlarmRepository.h"
+#include "infrastructure/SqliteAlarmRuleRepository.h"
 #include "infrastructure/SqliteDatabase.h"
+#include "infrastructure/SqliteDeviceRepository.h"
 #include "infrastructure/SqliteTelemetryRepository.h"
 #include "presentation/DeviceListModel.h"
 #include "presentation/TelemetryViewModel.h"
 
 #include <QAbstractItemModelTester>
+#include <QElapsedTimer>
 #include <QSignalSpy>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -26,7 +30,67 @@ class TestDeviceFleet final : public QObject {
 private slots:
     void updatesOnlyAffectedRowsAndRoles();
     void isolatesDevicesAcrossSelectionAndRestart();
+    void appliesStoredConfigurationAndRejectsFailedEdits();
 };
+
+void TestDeviceFleet::appliesStoredConfigurationAndRejectsFailedEdits()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath(QStringLiteral("settings.sqlite"));
+    QString error;
+    SqliteDatabase database(path);
+    QVERIFY2(database.openForUi(&error), qPrintable(error));
+    SqliteDeviceRepository catalog(&database);
+    SqliteAlarmRuleRepository rules(&database);
+    SqliteTelemetryRepository telemetry(&database);
+    SqliteAlarmRepository alarms(&database);
+    auto configs = catalog.devices();
+    QCOMPARE(configs.size(), 3);
+    configs[0].name = QStringLiteral("Standby");
+    configs[0].enabled = false;
+    QVERIFY(catalog.save(configs[0]));
+    const auto metric = QStringLiteral("temperature");
+    QVERIFY(rules.remove(configs[0].id, metric));
+    AlarmRule rule{.metricKey = metric, .operation = ComparisonOperation::LessThan,
+                   .threshold = 110.0, .severity = AlarmSeverity::Information};
+    QVERIFY(rules.save(configs[1].id, rule));
+    rule.enabled = false;
+    QVERIFY(rules.save(configs[2].id, rule));
+
+    AsyncTelemetryWriter writer(path);
+    QVERIFY2(writer.start(&error), qPrintable(error));
+    DeviceFleet fleet(&writer, &telemetry, &alarms);
+    QVERIFY2(fleet.loadConfiguration(catalog, rules, error), qPrintable(error));
+    fleet.start();
+    const auto devices = fleet.devices();
+    QCOMPARE(devices.size(), 3);
+    QCOMPARE(devices[0]->deviceName(), configs[0].name);
+    QVERIFY(!devices[0]->online());
+    QVERIFY(!devices[0]->ruleEnabled());
+    QVERIFY(devices[1]->alarmConditionMet());
+    QVERIFY(!devices[2]->alarmConditionMet());
+    QTRY_VERIFY(devices[1]->alarmActive());
+    QVERIFY(!devices[2]->alarmActive());
+
+    SqliteDatabase competingWriter(path);
+    QVERIFY2(competingWriter.open(&error), qPrintable(error));
+    QSqlQuery query(competingWriter.connection());
+    QVERIFY(query.exec(QStringLiteral("BEGIN IMMEDIATE")));
+    QElapsedTimer elapsed;
+    elapsed.start();
+    devices[1]->setAlarmThreshold(70);
+    const auto waitMs = elapsed.elapsed();
+    QVERIFY(query.exec(QStringLiteral("ROLLBACK")));
+    QVERIFY2(waitMs < 1000, qPrintable(QStringLiteral("Blocked for %1 ms").arg(waitMs)));
+    QVERIFY(!devices[1]->persistenceErrorMessage().isEmpty());
+    QCOMPARE(devices[1]->alarmThreshold(), 110);
+    const auto stored = rules.rule(configs[1].id, metric);
+    QVERIFY(stored.has_value());
+    QCOMPARE(stored->threshold, 110);
+    devices[1]->setAlarmThreshold(70);
+    QCOMPARE(devices[1]->alarmThreshold(), 70);
+}
 
 void TestDeviceFleet::updatesOnlyAffectedRowsAndRoles()
 {
@@ -38,9 +102,12 @@ void TestDeviceFleet::updatesOnlyAffectedRowsAndRoles()
     QVERIFY2(database.open(&error), qPrintable(error));
     SqliteTelemetryRepository telemetry(&database);
     SqliteAlarmRepository alarms(&database);
+    SqliteDeviceRepository catalog(&database);
+    SqliteAlarmRuleRepository rules(&database);
     AsyncTelemetryWriter writer(path);
     QVERIFY2(writer.start(&error), qPrintable(error));
     DeviceFleet fleet(&writer, &telemetry, &alarms);
+    QVERIFY2(fleet.loadConfiguration(catalog, rules, error), qPrintable(error));
     const auto devices = fleet.devices();
     using Model = DeviceListModel;
     Model model;
@@ -137,6 +204,7 @@ void TestDeviceFleet::updatesOnlyAffectedRowsAndRoles()
     QVERIFY(model.removeRow(0));
     {
         DeviceFleet temporary(&writer, &telemetry, &alarms);
+        QVERIFY2(temporary.loadConfiguration(catalog, rules, error), qPrintable(error));
         temporary.devices().first()->startMonitoring();
         QVERIFY(model.insertDevice(0, temporary.devices().first()));
         QVERIFY(model.insertDevice(1, devices[1]));
@@ -168,12 +236,15 @@ void TestDeviceFleet::isolatesDevicesAcrossSelectionAndRestart()
     QVERIFY2(database.open(&error), qPrintable(error));
     SqliteTelemetryRepository telemetry(&database);
     SqliteAlarmRepository alarms(&database);
+    SqliteDeviceRepository catalog(&database);
+    SqliteAlarmRuleRepository rules(&database);
     AsyncTelemetryWriter writer(path);
     QVERIFY2(writer.start(&error), qPrintable(error));
 
     QList<QVariantList> series;
     {
         DeviceFleet fleet(&writer, &telemetry, &alarms);
+        QVERIFY2(fleet.loadConfiguration(catalog, rules, error), qPrintable(error));
         fleet.restoreHistory();
         const auto devices = fleet.devices();
         QCOMPARE(devices.size(), 3);
@@ -250,9 +321,13 @@ void TestDeviceFleet::isolatesDevicesAcrossSelectionAndRestart()
     const QUuid legacyId(QStringLiteral("{9ad485f6-d455-4e19-92df-828aacdac061}"));
     QCOMPARE(telemetry.sampleCount(legacyId, QStringLiteral("temperature")), 1);
     DeviceFleet restored(&writer, &telemetry, &alarms);
+    QVERIFY2(restored.loadConfiguration(catalog, rules, error), qPrintable(error));
     restored.restoreHistory();
     const auto devices = restored.devices();
     QCOMPARE(devices.size(), series.size());
+    QCOMPARE(devices[0]->alarmThreshold(), 40);
+    QCOMPARE(devices[1]->alarmThreshold(), 40);
+    QCOMPARE(devices[2]->alarmThreshold(), 120);
     for (qsizetype i = 0; i < devices.size(); ++i) {
         QVERIFY(!devices[i]->lastSeen().isValid());
         QCOMPARE(devices[i]->temperatureSeries(), series[i]);

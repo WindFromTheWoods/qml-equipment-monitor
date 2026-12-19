@@ -7,6 +7,7 @@
 
 #include "application/AlarmEngine.h"
 #include "application/IAlarmRepository.h"
+#include "application/IAlarmRuleRepository.h"
 #include "application/IDeviceTransport.h"
 #include "application/ITelemetryRepository.h"
 #include "application/ITelemetryWriter.h"
@@ -37,6 +38,7 @@ public:
      * @param alarmRepository Non-owning alarm repository pointer.
      * @param config Settings for this monitoring session.
      * @param alarmRule Initial rule evaluated for incoming samples.
+     * @param rules Optional configuration store for rule edits.
      * @param parent Optional Qt object owner.
      */
     explicit MonitoringService(
@@ -46,6 +48,7 @@ public:
         IAlarmRepository *alarmRepository,
         DeviceConfig config,
         AlarmRule alarmRule,
+        IAlarmRuleRepository *rules = nullptr,
         QObject *parent = nullptr);
 
     [[nodiscard]] const Device &device() const noexcept;
@@ -58,6 +61,7 @@ public:
 
     /** @return The alarm rule currently evaluated by the service. */
     [[nodiscard]] AlarmRule alarmRule() const;
+    [[nodiscard]] bool alarmConditionMet() const;
 
     /** @return The latest accepted sample, if telemetry has been received. */
     [[nodiscard]] const std::optional<TelemetrySample> &lastSample() const noexcept;
@@ -82,7 +86,7 @@ public:
      * @brief Replaces the active alarm rule and re-evaluates the latest sample.
      * @param alarmRule New rule to apply.
      */
-    void setAlarmRule(const AlarmRule &alarmRule);
+    bool setAlarmRule(const AlarmRule &alarmRule);
 
     /** @brief Acknowledges the current active alarm and persists the change. */
     void acknowledgeAlarm();
@@ -154,6 +158,7 @@ private:
     ITelemetryWriter *m_telemetryWriter; ///< Non-owning asynchronous writer pointer.
     ITelemetryRepository *m_telemetryRepository; ///< Non-owning telemetry storage pointer.
     IAlarmRepository *m_alarmRepository; ///< Non-owning alarm storage pointer.
+    IAlarmRuleRepository *m_rules; ///< Non-owning configuration store.
     Device m_device;
     AlarmEngine m_alarmEngine; ///< Stateless threshold evaluation service.
     AlarmRule m_alarmRule; ///< Rule evaluated for incoming telemetry.

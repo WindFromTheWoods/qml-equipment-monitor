@@ -76,9 +76,15 @@ Rectangle {
             hoverEnabled: true
             Accessible.name: deviceName + ", " + summary
             Accessible.checked: selected
-            ToolTip.visible: hovered
-            ToolTip.delay: 700
-            ToolTip.text: deviceType + " · " + transportType
+            ToolTip {
+                visible: selector.hovered
+                delay: 700
+                contentItem: Text {
+                    text: selector.deviceType + " · " + selector.transportType
+                    textFormat: Text.PlainText
+                    color: palette.toolTipText
+                }
+            }
             onClicked: sidebar.deviceModel.currentIndex = index
             Keys.onUpPressed: sidebar.deviceModel.currentIndex--
             Keys.onDownPressed: sidebar.deviceModel.currentIndex++

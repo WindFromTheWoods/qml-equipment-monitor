@@ -16,6 +16,8 @@ TelemetryViewModel::TelemetryViewModel(MonitoringService *monitoringService, QOb
     , m_monitoringService(monitoringService)
 {
     Q_ASSERT(m_monitoringService != nullptr);
+    connect(this, &TelemetryViewModel::telemetryChanged, this, &TelemetryViewModel::alarmConditionChanged);
+    connect(this, &TelemetryViewModel::thresholdChanged, this, &TelemetryViewModel::alarmConditionChanged);
 
     connect(
         m_monitoringService,
@@ -140,6 +142,16 @@ double TelemetryViewModel::alarmThreshold() const noexcept
     return m_monitoringService->alarmRule().threshold;
 }
 
+bool TelemetryViewModel::ruleEnabled() const
+{
+    return m_monitoringService->alarmRule().enabled;
+}
+
+bool TelemetryViewModel::alarmConditionMet() const
+{
+    return m_monitoringService->alarmConditionMet();
+}
+
 bool TelemetryViewModel::alarmActive() const noexcept
 {
     const std::optional<Alarm> &alarm = m_monitoringService->currentAlarm();
@@ -155,7 +167,8 @@ bool TelemetryViewModel::alarmAcknowledged() const noexcept
 QString TelemetryViewModel::alarmMessage() const
 {
     if (!alarmActive()) {
-        return QStringLiteral("All measurements are within the permitted range");
+        return ruleEnabled() ? QStringLiteral("All measurements are within the permitted range")
+                             : QStringLiteral("Temperature alarms are disabled.");
     }
 
     if (alarmAcknowledged()) {
@@ -163,7 +176,7 @@ QString TelemetryViewModel::alarmMessage() const
     }
 
     const Alarm &alarm = *m_monitoringService->currentAlarm();
-    return QStringLiteral("Temperature %1 \u00B0C exceeded the %2 \u00B0C threshold")
+    return QStringLiteral("Temperature %1 \u00B0C triggered the %2 \u00B0C threshold")
         .arg(alarm.measuredValue, 0, 'f', 1)
         .arg(alarm.threshold, 0, 'f', 0);
 }
@@ -177,7 +190,9 @@ void TelemetryViewModel::setAlarmThreshold(double threshold)
     }
 
     alarmRule.threshold = normalizedThreshold;
-    m_monitoringService->setAlarmRule(alarmRule);
+    if (!m_monitoringService->setAlarmRule(alarmRule)) {
+        emit thresholdChanged();
+    }
 }
 
 void TelemetryViewModel::startMonitoring()

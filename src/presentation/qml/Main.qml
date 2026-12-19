@@ -12,8 +12,9 @@ import QtQuick.Layouts
 ApplicationWindow {
     id: root
 
-    width: 1180
-    height: 760
+    property size initialSize: Qt.size(1180, 760)
+    width: Math.max(minimumWidth, initialSize.width)
+    height: Math.max(minimumHeight, initialSize.height)
     minimumWidth: 940
     minimumHeight: 640
     visible: true
@@ -21,13 +22,19 @@ ApplicationWindow {
     color: Theme.background
 
     required property var deviceModel
+    property bool lightTheme: false
+    Binding {
+        target: Theme
+        property: "lightTheme"
+        value: root.lightTheme
+    }
+
     readonly property var viewModel: deviceModel.currentDevice
     readonly property color captionColor: Theme.header
     readonly property color captionTextColor: Theme.primaryText
 
     readonly property bool unrecordedExcess: viewModel !== null && !viewModel.alarmActive
-                                             && viewModel.sampleCount > 0
-                                             && viewModel.currentTemperature > viewModel.alarmThreshold
+                                             && viewModel.alarmConditionMet
     readonly property color alarmColor: viewModel?.alarmActive ? Theme.danger
                                         : unrecordedExcess ? Theme.warning : Theme.normal
 
@@ -53,6 +60,15 @@ ApplicationWindow {
                 font.pixelSize: 16
                 font.weight: Font.DemiBold
                 font.letterSpacing: 1.1
+            }
+
+            AppButton {
+                objectName: "themeButton"
+                Layout.preferredHeight: 34
+                tone: AppButton.Quiet
+                text: root.lightTheme ? "Dark theme" : "Light theme"
+                Accessible.name: "Switch to " + text.toLowerCase()
+                onClicked: root.lightTheme = !root.lightTheme
             }
 
             Rectangle {
@@ -186,7 +202,9 @@ ApplicationWindow {
                     value: root.viewModel.sampleCount > 0
                            ? root.viewModel.currentTemperature.toFixed(1) + " \u00b0C"
                            : "\u2014"
-                    caption: "Threshold: " + root.viewModel.alarmThreshold.toFixed(0) + " \u00b0C"
+                    caption: root.viewModel.ruleEnabled
+                             ? "Threshold: " + root.viewModel.alarmThreshold + " \u00b0C"
+                             : "Alarm rule disabled"
                     accent: root.unrecordedExcess ? Theme.warning
                             : root.viewModel.alarmActive ? Theme.danger : Theme.cyan
                 }
@@ -195,7 +213,7 @@ ApplicationWindow {
                     objectName: "statusCard"
                     Layout.fillWidth: true
                     label: "Status"
-                    value: root.unrecordedExcess ? "Above threshold"
+                    value: root.unrecordedExcess ? "Rule matched"
                            : root.viewModel.alarmActive ? "Alarm"
                            : root.viewModel.online ? "Normal"
                            : root.viewModel.statusText === "Disconnected" ? "Offline" : root.viewModel.statusText
@@ -211,6 +229,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumHeight: 200
+                ruleEnabled: root.viewModel.ruleEnabled
                 series: root.viewModel.temperatureSeries
                 threshold: root.viewModel.alarmThreshold
             }
@@ -236,6 +255,7 @@ ApplicationWindow {
 
                 MonitoringControls {
                     objectName: "monitoringControls"
+                    ruleEnabled: root.viewModel.ruleEnabled
                     enabled: root.viewModel.deviceEnabled
                     Layout.preferredWidth: 1
                     Layout.fillWidth: true

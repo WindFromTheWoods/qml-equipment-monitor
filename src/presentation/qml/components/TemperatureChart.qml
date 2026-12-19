@@ -6,6 +6,14 @@ Rectangle {
 
     required property var series
     required property real threshold
+    required property bool ruleEnabled
+
+    Connections {
+        target: Theme
+        function onChartGridChanged() { telemetryChart.requestPaint() }
+    }
+
+    onRuleEnabledChanged: telemetryChart.requestPaint()
 
     onSeriesChanged: telemetryChart.requestPaint()
     onThresholdChanged: telemetryChart.requestPaint()
@@ -46,10 +54,12 @@ Rectangle {
                 Layout.preferredWidth: 10
                 Layout.preferredHeight: 10
                 radius: 5
+                visible: chart.ruleEnabled
                 color: Theme.warning
             }
 
             Text {
+                visible: chart.ruleEnabled
                 text: "Threshold"
                 color: Theme.secondaryText
                 font.pixelSize: 12
@@ -107,17 +117,19 @@ Rectangle {
                     ctx.fillText(gridValue.toString(), 8, gridY + 4)
                 }
 
-                const thresholdY = bottom - ((chart.threshold - chartMinimum)
-                                           / (chartMaximum - chartMinimum)) * plotHeight
-                ctx.beginPath()
-                ctx.strokeStyle = Theme.warning
-                ctx.lineWidth = 1.5
-                ctx.setLineDash([8, 5])
-                ctx.moveTo(left, thresholdY)
-                ctx.lineTo(right, thresholdY)
-                ctx.stroke()
+                if (chart.ruleEnabled) {
+                    const thresholdY = bottom - ((chart.threshold - chartMinimum)
+                                               / (chartMaximum - chartMinimum)) * plotHeight
+                    ctx.beginPath()
+                    ctx.strokeStyle = Theme.warning
+                    ctx.lineWidth = 1.5
+                    ctx.setLineDash([8, 5])
+                    ctx.moveTo(left, thresholdY)
+                    ctx.lineTo(right, thresholdY)
+                    ctx.stroke()
 
-                ctx.setLineDash([])
+                    ctx.setLineDash([])
+                }
                 if (values.length < 2)
                     return
 

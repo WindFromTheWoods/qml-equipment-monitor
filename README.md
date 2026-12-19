@@ -63,7 +63,7 @@ Worker thread                                 v      |
                                    Worker-local connection
 ```
 
-`DeviceFleet` creates a transport, service and view model for each entry in the catalog in `src/app/DeviceFleet.cpp`. Keep UUIDs unique and stable across releases. All sessions share one writer and restore their own telemetry and alarms by UUID. The dashboard binds to the selected view model through `DeviceListModel`. Switching devices preserves thresholds and monitoring state for the session. On restart, all devices start with an 80 °C threshold.
+`DeviceFleet` reads the SQLite catalog on startup and creates a transport, service and view model for each supported device. All sessions share one writer and restore their own telemetry, alarm rules and alarms by UUID. The dashboard binds to the selected view model through `DeviceListModel`.
 
 `MonitoringService` coordinates telemetry and alarms through application-layer interfaces. Infrastructure adapters implement the ports, keeping transport and storage implementation details outside the view model and core monitoring logic.
 
@@ -75,7 +75,13 @@ Use `insertDevice(row, viewModel)` and `removeRow(row)` to change the displayed 
 
 ### Device configuration and state
 
-`DeviceConfig` contains the stable UUID, display name, equipment type, description, transport type and enabled flag. The catalog is compiled into the application. Only the simulator is implemented. MQTT entries are skipped with a warning. A disabled simulator remains visible and can load its history, but cannot start monitoring.
+Migration 3 creates `devices` and `alarm_rules` in one transaction. It inserts the three original simulators with their existing UUIDs and a critical temperature rule above 80 °C. Subsequent launches respect changes to the catalog, including an empty catalog.
+
+`IDeviceRepository` and `IAlarmRuleRepository` provide access through `SqliteDeviceRepository` and `SqliteAlarmRuleRepository`. Each device can have one rule per metric. The dashboard uses the temperature rule. Missing or disabled rules do not trigger alarms. A threshold edit takes effect after SQLite accepts it. Removing a device deletes its rules and retains historical measurements and alarm records.
+
+`DeviceConfig` contains the stable UUID, display name, equipment type, description, transport type and enabled flag. Only the simulator is implemented. MQTT entries are skipped with a warning. A disabled simulator remains visible and can load its history, but cannot start monitoring. The Start and Stop buttons control the current session independently of the stored enabled flag.
+
+On normal exit, `QSettings` saves the window size, maximized state, light or dark theme and selected device UUID. If the selected device is unavailable on startup, the dashboard selects the first available device.
 
 `DeviceState` holds the connection status and `lastSeen`, the UTC time when the service received the latest live sample of any metric. It starts unset each session and survives a stop. The dashboard's “Last update” shows the temperature sample's own timestamp, which can come from restored history.
 
@@ -86,7 +92,7 @@ Use `insertDevice(row, viewModel)` and `removeRow(row)` to change the displayed 
 - Up to 128 samples are committed in one transaction; partial batches are flushed every 250 ms by default.
 - Failed telemetry batches are requeued subject to capacity limits. Queue overflow and persistence failures are reported to the operator.
 - Alarm operations are processed in order against committed repository state; stale acknowledgement requests are ignored.
-- Startup history reads and the controlled shutdown flush remain synchronous.
+- Configuration reads and edits, startup history reads and the controlled shutdown flush remain synchronous.
 
 ### Storage and retention
 
@@ -192,7 +198,8 @@ Open `build/docs/html/index.html`.
 - [x] Unit and integration tests, cross-platform CI
 - [x] Multi-device monitoring with QAbstractListModel
 - [ ] Real device transport (MQTT or Modbus TCP)
-- [ ] Persist per-device thresholds and browse alarm history
+- [x] Persistent device configuration, per-device thresholds and dashboard preferences
+- [ ] Browse alarm history
 - [ ] Persistence metrics and performance benchmarks
 
 ## Current scope
