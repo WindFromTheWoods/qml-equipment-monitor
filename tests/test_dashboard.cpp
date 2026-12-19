@@ -32,10 +32,12 @@ QQuickItem *findItem(QQuickItem *item, const QString &name)
 
 } // namespace
 
+/** @brief Exercises the QML dashboard against live simulator sessions. */
 class TestDashboard final : public QObject {
     Q_OBJECT
 
 private slots:
+    /** @brief Checks selection, independent chart data and control routing during live updates. */
     void switchesLiveDevicesAndRoutesCommands();
 };
 

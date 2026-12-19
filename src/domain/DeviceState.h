@@ -20,7 +20,9 @@ enum class DeviceStatus {
     Error      ///< The transport encountered an unrecoverable error.
 };
 
+/** @brief Tracks transient connection information independently of stored settings. */
 struct DeviceState {
+    /** @brief Latest connection state reported by the transport. */
     DeviceStatus status{DeviceStatus::Offline};
     QDateTime lastSeen; ///< UTC receipt time, invalid until the first live sample.
 };

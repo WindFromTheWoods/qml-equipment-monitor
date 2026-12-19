@@ -25,13 +25,18 @@
 
 namespace equipment {
 
+/** @brief Verifies device lifetimes and isolation across shared storage and dashboard selection. */
 class TestDeviceFleet final : public QObject {
     Q_OBJECT
 
 private slots:
+    /** @brief Checks deletion failure, session teardown and retention of recorded history. */
     void registersAndRemovesRunningDevice();
+    /** @brief Verifies targeted model notifications as rows move and monitoring continues. */
     void updatesOnlyAffectedRowsAndRoles();
+    /** @brief Reopens the database and compares per-device series, thresholds and alarms. */
     void isolatesDevicesAcrossSelectionAndRestart();
+    /** @brief Checks stored rule behavior and preservation of thresholds under a write lock. */
     void appliesStoredConfigurationAndRejectsFailedEdits();
 };
 

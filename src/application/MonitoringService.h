@@ -51,6 +51,7 @@ public:
         IAlarmRuleRepository *rules = nullptr,
         QObject *parent = nullptr);
 
+    /** @brief Returns the configuration and live state owned by this service. */
     [[nodiscard]] const Device &device() const noexcept;
 
     /** @return The stable identifier of the monitored device. */
@@ -61,6 +62,7 @@ public:
 
     /** @return The alarm rule currently evaluated by the service. */
     [[nodiscard]] AlarmRule alarmRule() const;
+    /** @brief Reports whether the latest applicable sample matches the enabled rule. */
     [[nodiscard]] bool alarmConditionMet() const;
 
     /** @return The latest accepted sample, if telemetry has been received. */
@@ -159,6 +161,7 @@ private:
     ITelemetryRepository *m_telemetryRepository; ///< Non-owning telemetry storage pointer.
     IAlarmRepository *m_alarmRepository; ///< Non-owning alarm storage pointer.
     IAlarmRuleRepository *m_rules; ///< Non-owning configuration store.
+    /** @brief Device identity, settings and transient state for this session. */
     Device m_device;
     AlarmEngine m_alarmEngine; ///< Stateless threshold evaluation service.
     AlarmRule m_alarmRule; ///< Rule evaluated for incoming telemetry.

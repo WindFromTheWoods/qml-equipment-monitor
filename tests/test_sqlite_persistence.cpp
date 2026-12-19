@@ -56,6 +56,7 @@ public:
     }
 };
 
+/** @brief Builds an enabled simulator configuration with the supplied test UUID. */
 [[nodiscard]] DeviceConfig testDevice(const QUuid &id)
 {
     DeviceConfig config;
@@ -108,10 +109,14 @@ class TestSqlitePersistence final : public QObject {
     Q_OBJECT
 
 private slots:
+    /** @brief Checks receipt times for matching live samples and rejects disabled sources. */
     void tracksLiveReceiptsForEnabledDevicesOnly();
 
+    /** @brief Supplies each schema version that predates the device catalog. */
     void upgradesExistingDatabase_data();
+    /** @brief Checks that migration preserves measurements and acknowledged alarms across UUIDs. */
     void upgradesExistingDatabase();
+    /** @brief Verifies catalog and rule updates, cascading deletion and reopening an empty catalog. */
     void persistsDeviceConfigurationAndRules();
 
     /** @brief Verifies limited history order and total sample counting. */

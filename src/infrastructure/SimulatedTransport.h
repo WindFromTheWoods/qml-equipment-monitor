@@ -41,6 +41,7 @@ private:
     void produceSample();
 
     QTimer m_timer; ///< Controls the telemetry publication interval.
+    /** @brief Stable source identifier attached to every generated sample. */
     const QUuid m_deviceId;
     const double m_phase; ///< Offset the cycles while starting below the default threshold.
     quint64 m_sampleIndex{0}; ///< Monotonic position in the generated waveform.

@@ -24,12 +24,17 @@ namespace equipment {
 class TelemetryViewModel final : public QObject {
     Q_OBJECT
 
-    /** @brief Device configuration is fixed for the monitoring session. */
+    /** @brief Stable device UUID used to associate history and configuration. */
     Q_PROPERTY(QUuid deviceId READ deviceId CONSTANT)
+    /** @brief Display name shown in the device selector. */
     Q_PROPERTY(QString deviceName READ deviceName CONSTANT)
+    /** @brief Equipment category shown in the device tooltip. */
     Q_PROPERTY(QString deviceType READ deviceType CONSTANT)
+    /** @brief Description supplied by the device catalog. */
     Q_PROPERTY(QString description READ description CONSTANT)
+    /** @brief Name of the configured telemetry transport. */
     Q_PROPERTY(QString transportType READ transportType CONSTANT)
+    /** @brief Indicates whether configuration allows this device to start monitoring. */
     Q_PROPERTY(bool deviceEnabled READ deviceEnabled CONSTANT)
 
     /** @brief UTC reception time of the latest live sample of any metric. */
@@ -56,7 +61,9 @@ class TelemetryViewModel final : public QObject {
     /** @brief Configurable high-temperature alarm threshold. */
     Q_PROPERTY(double alarmThreshold READ alarmThreshold WRITE setAlarmThreshold NOTIFY thresholdChanged)
 
+    /** @brief Indicates whether the temperature rule is enabled. */
     Q_PROPERTY(bool ruleEnabled READ ruleEnabled NOTIFY thresholdChanged)
+    /** @brief Indicates whether the latest sample matches the configured rule. */
     Q_PROPERTY(bool alarmConditionMet READ alarmConditionMet NOTIFY alarmConditionChanged)
 
     /** @brief Indicates whether an unresolved alarm exists. */
@@ -79,12 +86,19 @@ public:
      */
     explicit TelemetryViewModel(MonitoringService *monitoringService, QObject *parent = nullptr);
 
+    /** @return The device UUID shared by its saved measurements and alarms. */
     [[nodiscard]] QUuid deviceId() const;
+    /** @return The configured display name. */
     [[nodiscard]] QString deviceName() const;
+    /** @return The equipment category. */
     [[nodiscard]] QString deviceType() const;
+    /** @return The device description from the catalog. */
     [[nodiscard]] QString description() const;
+    /** @return The transport type formatted for display. */
     [[nodiscard]] QString transportType() const;
+    /** @return Whether monitoring is permitted, independent of the current connection state. */
     [[nodiscard]] bool deviceEnabled() const noexcept;
+    /** @return The UTC reception time or an invalid date before the first live sample. */
     [[nodiscard]] QDateTime lastSeen() const;
 
     /** @return The latest temperature value in degrees Celsius. */
@@ -110,7 +124,9 @@ public:
 
     /** @return `true` when an unresolved temperature alarm exists. */
     [[nodiscard]] bool alarmActive() const noexcept;
+    /** @return Whether the temperature rule can trigger alarms. */
     [[nodiscard]] bool ruleEnabled() const;
+    /** @return Whether the latest sample matches the rule, independent of alarm persistence. */
     [[nodiscard]] bool alarmConditionMet() const;
 
     /** @return `true` when the active alarm was acknowledged by an operator. */
@@ -153,6 +169,7 @@ signals:
 
     /** @brief Notifies QML that the alarm threshold changed. */
     void thresholdChanged();
+    /** @brief Requests a fresh condition check after a measurement or threshold update. */
     void alarmConditionChanged();
 
     /** @brief Notifies QML that the active alarm state changed. */

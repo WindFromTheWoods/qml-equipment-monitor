@@ -9,11 +9,16 @@
 
 namespace equipment {
 
+/** @brief Owns one device pipeline in dependency order for safe reverse destruction. */
 struct DeviceFleet::Session {
+    /** @brief Generates samples for the configured device UUID. */
     SimulatedTransport transport;
+    /** @brief Coordinates persistence and alarm evaluation for this device. */
     MonitoringService service;
+    /** @brief Exposes the session to the dashboard until the device is removed. */
     TelemetryViewModel viewModel;
 
+    /** @brief Connects the simulator and view model to the service using shared storage. */
     Session(const DeviceConfig &config, const AlarmRule &rule, IAlarmRuleRepository &rules,
             ITelemetryWriter *writer, ITelemetryRepository *history, IAlarmRepository *alarms)
         : transport(config.id)
