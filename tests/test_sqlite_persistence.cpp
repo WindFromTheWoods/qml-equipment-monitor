@@ -6,7 +6,9 @@
 #include "application/MonitoringService.h"
 #include "infrastructure/AsyncTelemetryWriter.h"
 #include "infrastructure/SqliteAlarmRepository.h"
+#include "infrastructure/SqliteAlarmRuleRepository.h"
 #include "infrastructure/SqliteDatabase.h"
+#include "infrastructure/SqliteDeviceRepository.h"
 #include "infrastructure/SqliteTelemetryRepository.h"
 #include "presentation/TelemetryViewModel.h"
 
@@ -54,6 +56,17 @@ public:
     }
 };
 
+/** @brief Builds an enabled simulator configuration with the supplied test UUID. */
+[[nodiscard]] DeviceConfig testDevice(const QUuid &id)
+{
+    DeviceConfig config;
+    config.id = id;
+    config.name = QStringLiteral("Device");
+    config.type = QStringLiteral("Sensor");
+    config.description = QStringLiteral("Test sensor");
+    return config;
+}
+
 /**
  * @brief Creates a temperature sample with stable test metadata.
  * @param deviceId Identifier of the sample producer.
@@ -96,8 +109,15 @@ class TestSqlitePersistence final : public QObject {
     Q_OBJECT
 
 private slots:
-    /** @brief Checks migration of an existing database and preservation of its samples. */
-    void upgradesTelemetryHistoryIndex();
+    /** @brief Checks receipt times for matching live samples and rejects disabled sources. */
+    void tracksLiveReceiptsForEnabledDevicesOnly();
+
+    /** @brief Supplies each schema version that predates the device catalog. */
+    void upgradesExistingDatabase_data();
+    /** @brief Checks that migration preserves measurements and acknowledged alarms across UUIDs. */
+    void upgradesExistingDatabase();
+    /** @brief Verifies catalog and rule updates, cascading deletion and reopening an empty catalog. */
+    void persistsDeviceConfigurationAndRules();
 
     /** @brief Verifies limited history order and total sample counting. */
     void loadsRecentTelemetryInChronologicalOrder();
@@ -115,35 +135,233 @@ private slots:
     void queuesAlarmTransitionsUnderWriteLock();
 };
 
-void TestSqlitePersistence::upgradesTelemetryHistoryIndex()
+void TestSqlitePersistence::tracksLiveReceiptsForEnabledDevicesOnly()
 {
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath(QStringLiteral("devices.sqlite"));
+    QString error;
+    SqliteDatabase database(path);
+    QVERIFY2(database.open(&error), qPrintable(error));
+    SqliteTelemetryRepository telemetry(&database);
+    SqliteAlarmRepository alarms(&database);
+    AsyncTelemetryWriter writer(path);
+    QVERIFY2(writer.start(&error), qPrintable(error));
+
+    FakeTransport transport;
+    const auto config = testDevice(QUuid::createUuid());
+    MonitoringService service(&transport, &writer, &telemetry, &alarms, config, temperatureRule());
+    QVERIFY(service.device().config.enabled);
+    QCOMPARE(service.device().config.transportType, TransportType::Simulator);
+    QCOMPARE(service.device().state.status, DeviceStatus::Offline);
+    service.start();
+    QCOMPARE(service.device().state.status, DeviceStatus::Online);
+    const auto oldTime = QDateTime::currentDateTimeUtc().addDays(-1);
+    transport.publish(temperatureSample(QUuid::createUuid(), 71.0, oldTime));
+    QVERIFY(!service.device().state.lastSeen.isValid());
+
+    auto sample = temperatureSample(config.id, 1.0, oldTime);
+    sample.metricKey = QStringLiteral("pressure");
+    sample.unit = QStringLiteral("bar");
+    const auto before = QDateTime::currentDateTimeUtc();
+    transport.publish(sample);
+    const auto seen = service.device().state.lastSeen;
+    QCOMPARE(seen.timeSpec(), Qt::UTC);
+    QVERIFY(seen >= before && seen <= QDateTime::currentDateTimeUtc());
+    service.stop();
+    QCOMPARE(service.device().state.status, DeviceStatus::Offline);
+    QCOMPARE(service.device().state.lastSeen, seen);
+    QCOMPARE(service.device().config.description, config.description);
+
+    FakeTransport disabledTransport;
+    auto disabled = testDevice(QUuid::createUuid());
+    disabled.enabled = false;
+    disabled.transportType = TransportType::MQTT;
+    MonitoringService inactive(
+        &disabledTransport, &writer, &telemetry, &alarms, disabled, temperatureRule());
+    TelemetryViewModel viewModel(&inactive);
+    QVERIFY(!viewModel.deviceEnabled());
+    QCOMPARE(viewModel.statusText(), QStringLiteral("Disabled"));
+    QCOMPARE(viewModel.transportType(), QStringLiteral("MQTT"));
+    QSignalSpy changes(&disabledTransport, &IDeviceTransport::statusChanged);
+    viewModel.startMonitoring();
+    QCOMPARE(changes.count(), 0);
+    QCOMPARE(inactive.device().config.transportType, TransportType::MQTT);
+    disabledTransport.publish(temperatureSample(disabled.id, 95.0, oldTime));
+    QVERIFY(!inactive.device().state.lastSeen.isValid());
+    QVERIFY(!inactive.lastSample().has_value());
+    QVERIFY2(writer.flush(&error), qPrintable(error));
+    QCOMPARE(telemetry.sampleCount(disabled.id, QStringLiteral("temperature")), 0);
+}
+
+void TestSqlitePersistence::upgradesExistingDatabase_data()
+{
+    QTest::addColumn<int>("version");
+    QTest::newRow("version 1") << 1;
+    QTest::newRow("version 2") << 2;
+}
+
+void TestSqlitePersistence::upgradesExistingDatabase()
+{
+    QFETCH(int, version);
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
     const auto path = directory.filePath(QStringLiteral("upgrade.sqlite"));
     QString error;
-    const auto device = QUuid::createUuid();
+    const QUuid device(QStringLiteral("{9ad485f6-d455-4e19-92df-828aacdac061}"));
+    // Include a historical device that is absent from the migration's default catalog.
+    const QUuid legacy(QStringLiteral("{fa41d244-0544-41ed-89e2-7f6f178b9fee}"));
+    const auto start = QDateTime::fromString(QStringLiteral("2025-03-04T12:15:00.123Z"), Qt::ISODateWithMs);
+    const QList<TelemetrySample> compressor{
+        temperatureSample(device, 72.5, start),
+        temperatureSample(device, 95.25, start.addMSecs(500)),
+    };
+    const QList<TelemetrySample> archived{
+        temperatureSample(legacy, 67.75, start),
+        temperatureSample(legacy, 69.5, start.addMSecs(500)),
+    };
+    auto alarm = AlarmEngine{}.evaluate(compressor.last(), temperatureRule());
+    QVERIFY(alarm.has_value());
+    alarm->state = AlarmState::Acknowledged;
     {
         SqliteDatabase database(path);
         QVERIFY2(database.open(&error), qPrintable(error));
         QSqlQuery query(database.connection());
-        // Recreate the version 1 layout in this temporary database.
-        QVERIFY(query.exec(QStringLiteral("DROP INDEX idx_telemetry_time")));
-        QVERIFY(query.exec(QStringLiteral("DELETE FROM schema_migrations WHERE version = 2")));
+        // Recreate a pre-configuration schema in the temporary database.
+        QVERIFY(query.exec(QStringLiteral("DROP TABLE alarm_rules")));
+        QVERIFY(query.exec(QStringLiteral("DROP TABLE devices")));
+        if (version == 1) {
+            QVERIFY(query.exec(QStringLiteral("DROP INDEX idx_telemetry_time")));
+        }
+        QVERIFY(query.exec(QStringLiteral("DELETE FROM schema_migrations WHERE version > %1").arg(version)));
         SqliteTelemetryRepository telemetry(&database);
-        QVERIFY(telemetry.save(temperatureSample(device, 75.0, QDateTime::currentDateTimeUtc())));
+        QVERIFY2(telemetry.saveBatch(compressor + archived, &error), qPrintable(error));
+        SqliteAlarmRepository alarms(&database);
+        QVERIFY(alarms.save(*alarm));
     }
 
+    {
+        SqliteDatabase database(path);
+        QVERIFY2(database.open(&error), qPrintable(error));
+        QSqlQuery query(database.connection());
+        QVERIFY(query.exec(QStringLiteral("SELECT MAX(version) FROM schema_migrations")));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(0).toInt(), 3);
+        QVERIFY(query.exec(QStringLiteral("PRAGMA index_info(idx_telemetry_time)")));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(2).toString(), QStringLiteral("timestamp_utc"));
+    }
+
+    // Reopen the migrated file to check the committed history and catalog.
     SqliteDatabase database(path);
     QVERIFY2(database.open(&error), qPrintable(error));
-    QSqlQuery query(database.connection());
-    QVERIFY(query.exec(QStringLiteral("SELECT MAX(version) FROM schema_migrations")));
-    QVERIFY(query.next());
-    QCOMPARE(query.value(0).toInt(), 2);
-    QVERIFY(query.exec(QStringLiteral("PRAGMA index_info(idx_telemetry_time)")));
-    QVERIFY(query.next());
-    QCOMPARE(query.value(2).toString(), QStringLiteral("timestamp_utc"));
     SqliteTelemetryRepository telemetry(&database);
-    QCOMPARE(telemetry.sampleCount(device, QStringLiteral("temperature")), 1);
+    for (const auto &expected : {compressor, archived}) {
+        const auto id = expected.first().deviceId;
+        QCOMPARE(telemetry.sampleCount(id, alarm->metricKey), expected.size());
+        const auto actual = telemetry.recentSamples(id, alarm->metricKey, expected.size(), &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(actual.size(), expected.size());
+        for (qsizetype i = 0; i < expected.size(); ++i) {
+            QCOMPARE(actual[i].deviceId, expected[i].deviceId);
+            QCOMPARE(actual[i].metricKey, expected[i].metricKey);
+            QCOMPARE(actual[i].value, expected[i].value);
+            QCOMPARE(actual[i].unit, expected[i].unit);
+            QCOMPARE(actual[i].timestamp, expected[i].timestamp);
+        }
+    }
+    SqliteAlarmRepository alarms(&database);
+    const auto restored = alarms.activeAlarm(device, alarm->metricKey, &error);
+    QVERIFY2(restored.has_value(), qPrintable(error));
+    QCOMPARE(restored->id, alarm->id);
+    QCOMPARE(restored->deviceId, alarm->deviceId);
+    QCOMPARE(restored->metricKey, alarm->metricKey);
+    QCOMPARE(restored->measuredValue, alarm->measuredValue);
+    QCOMPARE(restored->threshold, alarm->threshold);
+    QCOMPARE(restored->severity, alarm->severity);
+    QCOMPARE(restored->state, alarm->state);
+    QCOMPARE(restored->raisedAt, alarm->raisedAt);
+    SqliteDeviceRepository devices(&database);
+    SqliteAlarmRuleRepository rules(&database);
+    const auto catalog = devices.devices(&error);
+    QCOMPARE(catalog.size(), 3);
+    QCOMPARE(catalog.first().id, device);
+    for (const auto &config : catalog) {
+        const auto rule = rules.rule(config.id, alarm->metricKey, &error);
+        QVERIFY2(rule.has_value(), qPrintable(error));
+        QCOMPARE(rule->threshold, 80.0);
+        QCOMPARE(rule->operation, ComparisonOperation::GreaterThan);
+        QCOMPARE(rule->severity, AlarmSeverity::Critical);
+        QVERIFY(rule->enabled);
+    }
+}
+
+void TestSqlitePersistence::persistsDeviceConfigurationAndRules()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath(QStringLiteral("configuration.sqlite"));
+    QString error;
+    auto config = testDevice(QUuid::createUuid());
+    auto rule = temperatureRule();
+    qint64 ruleId = 0;
+    {
+        SqliteDatabase database(path);
+        QVERIFY2(database.open(&error), qPrintable(error));
+        SqliteDeviceRepository devices(&database);
+        SqliteAlarmRuleRepository rules(&database);
+        for (const auto &item : devices.devices()) {
+            QVERIFY(devices.remove(item.id));
+            QVERIFY(!rules.rule(item.id, rule.metricKey, &error));
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+        }
+        QVERIFY(!rules.save(config.id, rule, &error));
+        QVERIFY(!error.isEmpty());
+        QVERIFY2(devices.save(config, &error), qPrintable(error));
+        QVERIFY2(rules.save(config.id, rule, &error), qPrintable(error));
+        const auto stored = rules.rule(config.id, rule.metricKey);
+        QVERIFY(stored.has_value());
+        ruleId = stored->id;
+        QVERIFY(ruleId > 0);
+        config.name = QStringLiteral("Operator's pump");
+        config.transportType = TransportType::MQTT;
+        config.enabled = false;
+        QVERIFY2(devices.save(config, &error), qPrintable(error));
+        rule.threshold = 62.5;
+        rule.operation = ComparisonOperation::LessThanOrEqual;
+        rule.severity = AlarmSeverity::Information;
+        rule.enabled = false;
+        QVERIFY2(rules.save(config.id, rule, &error), qPrintable(error));
+    }
+    {
+        SqliteDatabase database(path);
+        QVERIFY2(database.open(&error), qPrintable(error));
+        SqliteDeviceRepository devices(&database);
+        SqliteAlarmRuleRepository rules(&database);
+        const auto catalog = devices.devices();
+        QCOMPARE(catalog.size(), 1);
+        const auto &device = catalog.first();
+        QCOMPARE(device.id, config.id);
+        QCOMPARE(device.name, config.name);
+        QCOMPARE(device.type, config.type);
+        QCOMPARE(device.description, config.description);
+        QCOMPARE(device.transportType, config.transportType);
+        QCOMPARE(device.enabled, config.enabled);
+        const auto restored = rules.rule(device.id, rule.metricKey);
+        QVERIFY(restored.has_value());
+        QCOMPARE(restored->id, ruleId);
+        QCOMPARE(restored->threshold, rule.threshold);
+        QCOMPARE(restored->operation, rule.operation);
+        QCOMPARE(restored->severity, rule.severity);
+        QCOMPARE(restored->enabled, rule.enabled);
+        QVERIFY(rules.remove(device.id, rule.metricKey));
+        QVERIFY(!rules.rule(device.id, rule.metricKey));
+        QVERIFY(devices.remove(device.id));
+    }
+    SqliteDatabase database(path);
+    QVERIFY2(database.open(&error), qPrintable(error));
+    QVERIFY(SqliteDeviceRepository(&database).devices(&error).isEmpty());
+    QVERIFY2(error.isEmpty(), qPrintable(error));
 }
 
 void TestSqlitePersistence::rejectsFailedAlarmWrites_data()
@@ -176,8 +394,8 @@ void TestSqlitePersistence::rejectsFailedAlarmWrites()
     FakeTransport transport;
     const QUuid deviceId = QUuid::createUuid();
     const AlarmRule rule = temperatureRule();
-    MonitoringService service(&transport, &writer, &telemetry, &alarms, deviceId, rule);
-    TelemetryViewModel viewModel(&service, QStringLiteral("Device"), QStringLiteral("Sensor"));
+    MonitoringService service(&transport, &writer, &telemetry, &alarms, testDevice(deviceId), rule);
+    TelemetryViewModel viewModel(&service);
     const QDateTime now = QDateTime::currentDateTimeUtc();
     if (existing) {
         transport.publish(temperatureSample(deviceId, 85.0, now));
@@ -253,7 +471,7 @@ void TestSqlitePersistence::queuesAlarmTransitionsUnderWriteLock()
         AsyncTelemetryWriter writer(path, {.batchSize = 1});
         QVERIFY2(writer.start(&error), qPrintable(error));
         FakeTransport transport;
-        MonitoringService service(&transport, &writer, &telemetry, &alarms, deviceId, rule);
+        MonitoringService service(&transport, &writer, &telemetry, &alarms, testDevice(deviceId), rule);
         QSignalSpy changes(&service, &MonitoringService::alarmChanged);
         QSignalSpy errors(&service, &MonitoringService::persistenceError);
         QSqlQuery query(database.connection());
@@ -366,7 +584,7 @@ void TestSqlitePersistence::restoresMonitoringStateAfterRestart()
             &telemetryWriter,
             &telemetryRepository,
             &alarmRepository,
-            deviceId,
+            testDevice(deviceId),
             temperatureRule());
         QSignalSpy persistenceErrors(&service, &MonitoringService::persistenceError);
 
@@ -394,7 +612,7 @@ void TestSqlitePersistence::restoresMonitoringStateAfterRestart()
             &telemetryWriter,
             &telemetryRepository,
             &alarmRepository,
-            deviceId,
+            testDevice(deviceId),
             temperatureRule());
         QList<TelemetrySample> restoredSamples;
         qint64 restoredSampleCount = -1;
@@ -411,6 +629,7 @@ void TestSqlitePersistence::restoresMonitoringStateAfterRestart()
         QSignalSpy persistenceErrors(&service, &MonitoringService::persistenceError);
 
         QVERIFY(service.restoreHistory());
+        QVERIFY(!service.device().state.lastSeen.isValid());
         QCOMPARE(restoredSamples.size(), 2);
         QCOMPARE(restoredSamples.constFirst().value, 72.0);
         QCOMPARE(restoredSamples.constLast().value, 85.0);

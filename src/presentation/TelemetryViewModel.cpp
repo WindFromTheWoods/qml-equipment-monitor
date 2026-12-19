@@ -8,22 +8,22 @@
 #include <QtGlobal>
 
 #include <optional>
-#include <utility>
 
 namespace equipment {
 
-TelemetryViewModel::TelemetryViewModel(
-    MonitoringService *monitoringService,
-    QString deviceName,
-    QString deviceType,
-    QObject *parent)
+TelemetryViewModel::TelemetryViewModel(MonitoringService *monitoringService, QObject *parent)
     : QObject(parent)
     , m_monitoringService(monitoringService)
-    , m_deviceName(std::move(deviceName))
-    , m_deviceType(std::move(deviceType))
 {
     Q_ASSERT(m_monitoringService != nullptr);
+    connect(this, &TelemetryViewModel::telemetryChanged, this, &TelemetryViewModel::alarmConditionChanged);
+    connect(this, &TelemetryViewModel::thresholdChanged, this, &TelemetryViewModel::alarmConditionChanged);
 
+    connect(
+        m_monitoringService,
+        &MonitoringService::lastSeenChanged,
+        this,
+        &TelemetryViewModel::lastSeenChanged);
     connect(
         m_monitoringService,
         &MonitoringService::sampleAccepted,
@@ -56,14 +56,40 @@ TelemetryViewModel::TelemetryViewModel(
         &TelemetryViewModel::setPersistenceErrorMessage);
 }
 
+QUuid TelemetryViewModel::deviceId() const
+{
+    return m_monitoringService->device().config.id;
+}
+
 QString TelemetryViewModel::deviceName() const
 {
-    return m_deviceName;
+    return m_monitoringService->device().config.name;
 }
 
 QString TelemetryViewModel::deviceType() const
 {
-    return m_deviceType;
+    return m_monitoringService->device().config.type;
+}
+
+QString TelemetryViewModel::description() const
+{
+    return m_monitoringService->device().config.description;
+}
+
+QString TelemetryViewModel::transportType() const
+{
+    return m_monitoringService->device().config.transportType == TransportType::MQTT
+        ? QStringLiteral("MQTT") : QStringLiteral("Simulator");
+}
+
+bool TelemetryViewModel::deviceEnabled() const noexcept
+{
+    return m_monitoringService->device().config.enabled;
+}
+
+QDateTime TelemetryViewModel::lastSeen() const
+{
+    return m_monitoringService->device().state.lastSeen;
 }
 
 double TelemetryViewModel::currentTemperature() const noexcept
@@ -93,6 +119,10 @@ bool TelemetryViewModel::online() const noexcept
 
 QString TelemetryViewModel::statusText() const
 {
+    if (!deviceEnabled()) {
+        return QStringLiteral("Disabled");
+    }
+
     switch (m_monitoringService->status()) {
     case DeviceStatus::Offline:
         return QStringLiteral("Disconnected");
@@ -112,6 +142,16 @@ double TelemetryViewModel::alarmThreshold() const noexcept
     return m_monitoringService->alarmRule().threshold;
 }
 
+bool TelemetryViewModel::ruleEnabled() const
+{
+    return m_monitoringService->alarmRule().enabled;
+}
+
+bool TelemetryViewModel::alarmConditionMet() const
+{
+    return m_monitoringService->alarmConditionMet();
+}
+
 bool TelemetryViewModel::alarmActive() const noexcept
 {
     const std::optional<Alarm> &alarm = m_monitoringService->currentAlarm();
@@ -127,7 +167,8 @@ bool TelemetryViewModel::alarmAcknowledged() const noexcept
 QString TelemetryViewModel::alarmMessage() const
 {
     if (!alarmActive()) {
-        return QStringLiteral("All measurements are within the permitted range");
+        return ruleEnabled() ? QStringLiteral("All measurements are within the permitted range")
+                             : QStringLiteral("Temperature alarms are disabled.");
     }
 
     if (alarmAcknowledged()) {
@@ -135,7 +176,7 @@ QString TelemetryViewModel::alarmMessage() const
     }
 
     const Alarm &alarm = *m_monitoringService->currentAlarm();
-    return QStringLiteral("Temperature %1 \u00B0C exceeded the %2 \u00B0C threshold")
+    return QStringLiteral("Temperature %1 \u00B0C triggered the %2 \u00B0C threshold")
         .arg(alarm.measuredValue, 0, 'f', 1)
         .arg(alarm.threshold, 0, 'f', 0);
 }
@@ -149,7 +190,9 @@ void TelemetryViewModel::setAlarmThreshold(double threshold)
     }
 
     alarmRule.threshold = normalizedThreshold;
-    m_monitoringService->setAlarmRule(alarmRule);
+    if (!m_monitoringService->setAlarmRule(alarmRule)) {
+        emit thresholdChanged();
+    }
 }
 
 void TelemetryViewModel::startMonitoring()

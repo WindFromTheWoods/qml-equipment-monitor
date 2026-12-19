@@ -8,7 +8,7 @@
 
 A cross-platform desktop application for industrial equipment monitoring, built with modern C++, Qt 6 and QML. It combines live telemetry visualization, persistent alarm management and asynchronous SQLite storage in a layered architecture.
 
-The current version monitors a simulated compressor. The transport abstraction provides a foundation for integrating real industrial devices without coupling their communication protocols to the UI.
+Version 1.2.0 monitors three simulated devices concurrently. Select Compressor A-17, Pump B-04 or Motor C-12 in the sidebar to view its chart and control its monitoring. The header counts all online devices, including those in alarm. A red dot indicates an unresolved alarm, including on devices in the background. The transport abstraction provides a foundation for integrating real industrial devices without coupling their communication protocols to the UI.
 
 ![Equipment Monitor — live telemetry dashboard](docs/screenshots/dashboard.png)
 
@@ -36,12 +36,12 @@ The application follows a Clean Architecture-inspired design with MVVM for its p
 ```text
 src/
   app/                 Composition root and application lifecycle
-  domain/              Device, TelemetrySample, Alarm, AlarmRule
+  domain/              Device, DeviceConfig, DeviceState, TelemetrySample, Alarm, AlarmRule
   application/         MonitoringService, AlarmEngine, AlarmWrite, ports
   infrastructure/      Transport, asynchronous writer, SQLite adapters
-  presentation/        TelemetryViewModel and Qt Quick components
+  presentation/        DeviceListModel, TelemetryViewModel and Qt Quick components
     qml/
-      components/      StatusCard, TemperatureChart, AlarmPanel, MonitoringControls
+      components/      DeviceSidebar, StatusCard, TemperatureChart, AlarmPanel, MonitoringControls
       theme/           Shared visual theme
       Main.qml
 tests/                Qt Test unit and integration tests
@@ -63,7 +63,27 @@ Worker thread                                 v      |
                                    Worker-local connection
 ```
 
+`DeviceFleet` reads the SQLite catalog on startup and creates a transport, service and view model for each supported device. All sessions share one writer and restore their own telemetry, alarm rules and alarms by UUID. The dashboard binds to the selected view model through `DeviceListModel`.
+
 `MonitoringService` coordinates telemetry and alarms through application-layer interfaces. Infrastructure adapters implement the ports, keeping transport and storage implementation details outside the view model and core monitoring logic.
+
+### Device list
+
+`DeviceListModel` exposes `id`, `name`, `type`, `status`, `temperature`, `alarmState`, `lastSeen` and `enabled` alongside the existing dashboard roles. The alarm state is `Normal`, `Active` or `Acknowledged`. Live updates notify only the affected row and changed roles.
+
+Use `insertDevice(row, viewModel)` and `removeRow(row)` to change the displayed list. Hidden sessions keep running. To delete a registered simulator, `DeviceFleet::removeDevice` first deletes its catalog entry and rules, then stops the session and releases its objects. If the database rejects deletion, monitoring continues. Selection follows the same device as rows move. Removing the selected device selects its successor, or the previous device at the end of the list. An empty list has index -1 and no current device.
+
+### Device configuration and state
+
+Migration 3 creates `devices` and `alarm_rules` in one transaction. It inserts the three original simulators with their existing UUIDs and a critical temperature rule above 80 °C. Subsequent launches respect changes to the catalog, including an empty catalog.
+
+`IDeviceRepository` and `IAlarmRuleRepository` provide access through `SqliteDeviceRepository` and `SqliteAlarmRuleRepository`. Each device can have one rule per metric. The dashboard uses the temperature rule. Missing or disabled rules do not trigger alarms. A threshold edit takes effect after SQLite accepts it. Removing a device deletes its rules and retains historical measurements and alarm records.
+
+`DeviceConfig` contains the stable UUID, display name, equipment type, description, transport type and enabled flag. Only the simulator is implemented. MQTT entries are skipped with a warning. A disabled simulator remains visible and can load its history, but cannot start monitoring. The Start and Stop buttons control the current session independently of the stored enabled flag.
+
+On normal exit, `QSettings` saves the window size, maximized state, light or dark theme and selected device UUID. If the selected device is unavailable on startup, the dashboard selects the first available device.
+
+`DeviceState` holds the connection status and `lastSeen`, the UTC time when the service received the latest live sample of any metric. It starts unset each session and survives a stop. The dashboard's “Last update” shows the temperature sample's own timestamp, which can come from restored history.
 
 ### Asynchronous persistence
 
@@ -72,7 +92,7 @@ Worker thread                                 v      |
 - Up to 128 samples are committed in one transaction; partial batches are flushed every 250 ms by default.
 - Failed telemetry batches are requeued subject to capacity limits. Queue overflow and persistence failures are reported to the operator.
 - Alarm operations are processed in order against committed repository state; stale acknowledgement requests are ignored.
-- Startup history reads and the controlled shutdown flush remain synchronous.
+- Configuration reads and edits, startup history reads and the controlled shutdown flush remain synchronous.
 
 ### Storage and retention
 
@@ -149,10 +169,12 @@ Run the test suite after building:
 ctest --test-dir build --output-on-failure --no-tests=error
 ```
 
-The project contains three CTest suites:
+The project contains five CTest suites:
 
+- `DeviceFleet`: registration, session teardown, signal disconnection, independent telemetry, alarms and recovery from a reopened database.
+- `Dashboard`: the QML sidebar, charts and controls with three live simulators running offscreen. Thresholds of 40, 45 and 120 °C give predictable active, acknowledged and normal states after acknowledging the second device.
 - `AlarmEngine`: rule evaluation, metric filtering and threshold behavior.
-- `SqlitePersistence`: migrations, history ordering, alarm lifecycle, restart restoration, write failure handling and ordered alarm operations.
+- `SqlitePersistence`: migrations from schema versions 1 and 2, preservation of measurements and alarms across UUIDs, configuration, restart restoration and write failure handling.
 - `AsyncTelemetryWriter`: bounded queues, timer-based flushing, batch persistence of 5,000 samples, retention and cleanup retry behavior.
 
 The [CI workflow](https://github.com/WindFromTheWoods/qml-equipment-monitor/actions/workflows/ci.yml) builds and tests the project on Linux/GCC, Windows/MSVC 2022 and Windows/MinGW 13.1. It also runs QML linting, generates API documentation on Linux and packages Windows runtime artifacts on successful builds.
@@ -176,14 +198,15 @@ Open `build/docs/html/index.html`.
 - [x] Asynchronous writes and bounded queues
 - [x] Configurable retention and cleanup
 - [x] Unit and integration tests, cross-platform CI
-- [ ] Multi-device monitoring with QAbstractListModel
+- [x] Multi-device monitoring with QAbstractListModel
 - [ ] Real device transport (MQTT or Modbus TCP)
-- [ ] Per-device alarm configuration and history
+- [x] Persistent device configuration, per-device thresholds and dashboard preferences
+- [ ] Browse alarm history
 - [ ] Persistence metrics and performance benchmarks
 
 ## Current scope
 
-This is a personal engineering portfolio project and a working foundation for an industrial monitoring client. The current transport is simulated; real hardware integration, multi-device monitoring and remote device control are not yet implemented. It is not intended for safety-critical production use.
+This is a personal engineering portfolio project and a working foundation for an industrial monitoring client. The current transport is simulated; real hardware integration and remote device control are not yet implemented. It is not intended for safety-critical production use.
 
 ## Author and license
 

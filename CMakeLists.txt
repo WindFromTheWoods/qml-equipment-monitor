@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(EquipmentMonitor
-    VERSION 1.1.0
+    VERSION 1.2.0
     DESCRIPTION "Desktop equipment telemetry monitor"
     LANGUAGES CXX
 )
@@ -35,6 +35,8 @@ qt_add_library(equipment_application STATIC
     src/application/AlarmWrite.cpp
     src/application/AlarmWrite.h
     src/application/IAlarmRepository.h
+    src/application/IAlarmRuleRepository.h
+    src/application/IDeviceRepository.h
     src/application/IDeviceTransport.h
     src/application/ITelemetryRepository.h
     src/application/ITelemetryWriter.h
@@ -56,6 +58,10 @@ qt_add_library(equipment_infrastructure STATIC
     src/infrastructure/SimulatedTransport.h
     src/infrastructure/SqliteAlarmRepository.cpp
     src/infrastructure/SqliteAlarmRepository.h
+    src/infrastructure/SqliteAlarmRuleRepository.cpp
+    src/infrastructure/SqliteAlarmRuleRepository.h
+    src/infrastructure/SqliteDeviceRepository.cpp
+    src/infrastructure/SqliteDeviceRepository.h
     src/infrastructure/SqliteDatabase.cpp
     src/infrastructure/SqliteDatabase.h
     src/infrastructure/SqliteTelemetryRepository.cpp
@@ -71,6 +77,8 @@ target_link_libraries(equipment_infrastructure PUBLIC
 )
 
 qt_add_library(equipment_presentation STATIC
+    src/presentation/DeviceListModel.cpp
+    src/presentation/DeviceListModel.h
     src/presentation/TelemetryViewModel.cpp
     src/presentation/TelemetryViewModel.h
 )
@@ -81,6 +89,9 @@ target_link_libraries(equipment_presentation PUBLIC
     equipment_application
     Qt6::Core
 )
+
+add_library(equipment_fleet STATIC src/app/DeviceFleet.cpp src/app/DeviceFleet.h)
+target_link_libraries(equipment_fleet PUBLIC equipment_infrastructure equipment_presentation)
 
 qt_add_executable(equipment-monitor
     src/app/main.cpp
@@ -111,6 +122,7 @@ endforeach()
 
 set(dashboard_qml_files
     src/presentation/qml/Main.qml
+    src/presentation/qml/components/DeviceSidebar.qml
     src/presentation/qml/components/StatusCard.qml
     src/presentation/qml/components/TemperatureChart.qml
     src/presentation/qml/components/AlarmPanel.qml
@@ -135,8 +147,7 @@ qt_add_qml_module(equipment-monitor
 )
 
 target_link_libraries(equipment-monitor PRIVATE
-    equipment_infrastructure
-    equipment_presentation
+    equipment_fleet
     Qt6::Gui
     Qt6::Quick
     Qt6::QuickControls2
@@ -144,6 +155,26 @@ target_link_libraries(equipment-monitor PRIVATE
 
 set_target_properties(equipment-monitor PROPERTIES
     WIN32_EXECUTABLE TRUE
+)
+
+qt_add_executable(test_device_fleet tests/test_device_fleet.cpp)
+target_link_libraries(test_device_fleet PRIVATE equipment_fleet Qt6::Test)
+add_test(NAME DeviceFleet COMMAND test_device_fleet)
+
+# Exercise the same dashboard sources and generated module descriptor as the app.
+qt_add_executable(test_dashboard tests/test_dashboard.cpp)
+qt_query_qml_module(equipment-monitor QMLDIR dashboard_qmldir)
+set_source_files_properties("${dashboard_qmldir}" PROPERTIES QT_RESOURCE_ALIAS qmldir)
+qt_add_resources(test_dashboard dashboard
+    PREFIX "/qt/qml/EquipmentMonitor"
+    FILES "${dashboard_qmldir}" ${dashboard_qml_files} ${dashboard_icons}
+)
+target_link_libraries(test_dashboard PRIVATE
+    equipment_fleet Qt6::Quick Qt6::QuickControls2 Qt6::Test
+)
+add_test(NAME Dashboard COMMAND test_dashboard)
+set_tests_properties(Dashboard PROPERTIES ENVIRONMENT
+    "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic"
 )
 
 qt_add_executable(test_alarm_engine

@@ -11,17 +11,14 @@
 #include <QRandomGenerator>
 
 #include <cmath>
+#include <numbers>
 
 namespace equipment {
 
-SimulatedTransport::SimulatedTransport(QObject *parent)
+SimulatedTransport::SimulatedTransport(QUuid deviceId, QObject *parent)
     : IDeviceTransport(parent)
-    , m_device{
-          .id = QUuid(QStringLiteral("{9ad485f6-d455-4e19-92df-828aacdac061}")),
-          .name = QStringLiteral("Compressor A-17"),
-          .type = QStringLiteral("Simulated sensor"),
-          .status = DeviceStatus::Offline,
-      }
+    , m_deviceId(deviceId)
+    , m_phase(-QRandomGenerator::global()->generateDouble() * std::numbers::pi)
 {
     m_timer.setInterval(500);
     m_timer.setTimerType(Qt::PreciseTimer);
@@ -35,37 +32,31 @@ void SimulatedTransport::start()
         return;
     }
 
-    m_device.status = DeviceStatus::Online;
-    emit statusChanged(m_device.status);
-
-    produceSample();
     m_timer.start();
+    emit statusChanged(DeviceStatus::Online);
+    if (m_timer.isActive()) {
+        produceSample();
+    }
 }
 
 void SimulatedTransport::stop()
 {
-    if (!m_timer.isActive() && m_device.status == DeviceStatus::Offline) {
+    if (!m_timer.isActive()) {
         return;
     }
 
     m_timer.stop();
-    m_device.status = DeviceStatus::Offline;
-    emit statusChanged(m_device.status);
-}
-
-const Device &SimulatedTransport::device() const noexcept
-{
-    return m_device;
+    emit statusChanged(DeviceStatus::Offline);
 }
 
 void SimulatedTransport::produceSample()
 {
-    const double wave = std::sin(static_cast<double>(m_sampleIndex) * 0.23);
+    const double wave = std::sin(static_cast<double>(m_sampleIndex) * 0.23 + m_phase);
     const double noise = (QRandomGenerator::global()->generateDouble() * 2.0) - 1.0;
     const double temperature = 72.0 + (13.0 * wave) + noise;
 
     emit telemetryReceived(TelemetrySample{
-        .deviceId = m_device.id,
+        .deviceId = m_deviceId,
         .metricKey = QStringLiteral("temperature"),
         .value = temperature,
         .unit = QStringLiteral("°C"),

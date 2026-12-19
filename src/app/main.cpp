@@ -3,13 +3,14 @@
  * @brief Composes and starts the Equipment Monitor desktop application.
  */
 
-#include "application/MonitoringService.h"
+#include "app/DeviceFleet.h"
 #include "infrastructure/AsyncTelemetryWriter.h"
-#include "infrastructure/SimulatedTransport.h"
 #include "infrastructure/SqliteAlarmRepository.h"
+#include "infrastructure/SqliteAlarmRuleRepository.h"
 #include "infrastructure/SqliteDatabase.h"
+#include "infrastructure/SqliteDeviceRepository.h"
 #include "infrastructure/SqliteTelemetryRepository.h"
-#include "presentation/TelemetryViewModel.h"
+#include "presentation/DeviceListModel.h"
 #include "presentation/platform/WindowStyle.h"
 
 #include <QCommandLineParser>
@@ -19,6 +20,9 @@
 #include <QGuiApplication>
 #include <QIcon>
 #include <QQmlApplicationEngine>
+#include <QQuickWindow>
+#include <QScreen>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QVariantMap>
 
@@ -64,12 +68,14 @@ int main(int argc, char *argv[])
 
     equipment::SqliteDatabase database(databasePath);
     QString databaseError;
-    if (!database.open(&databaseError)) {
+    if (!database.openForUi(&databaseError)) {
         qCritical().noquote() << databaseError;
         return EXIT_FAILURE;
     }
 
     equipment::SqliteAlarmRepository alarmRepository(&database);
+    equipment::SqliteDeviceRepository deviceRepository(&database);
+    equipment::SqliteAlarmRuleRepository ruleRepository(&database);
     equipment::AsyncTelemetryWriter telemetryWriter(
         databasePath,
         equipment::AsyncTelemetryWriterOptions{
@@ -86,40 +92,43 @@ int main(int argc, char *argv[])
     // History restoration can run before the worker finishes its first sweep.
     equipment::SqliteTelemetryRepository telemetryRepository(
         &database, QDateTime::currentDateTimeUtc().addDays(-retentionDays));
-    equipment::SimulatedTransport transport;
-    equipment::MonitoringService monitoringService(
-        &transport,
-        &telemetryWriter,
-        &telemetryRepository,
-        &alarmRepository,
-        transport.device().id,
-        equipment::AlarmRule{
-            .metricKey = QStringLiteral("temperature"),
-            .operation = equipment::ComparisonOperation::GreaterThan,
-            .threshold = 80.0,
-            .severity = equipment::AlarmSeverity::Critical,
-        });
-    equipment::TelemetryViewModel viewModel(
-        &monitoringService,
-        transport.device().name,
-        transport.device().type);
-
+    equipment::DeviceFleet fleet(&telemetryWriter, &telemetryRepository, &alarmRepository);
+    if (!fleet.loadConfiguration(deviceRepository, ruleRepository, databaseError)) {
+        qCritical().noquote() << databaseError;
+        return EXIT_FAILURE;
+    }
+    equipment::DeviceListModel deviceModel(fleet.devices());
     QObject::connect(
-        &monitoringService,
-        &equipment::MonitoringService::persistenceError,
+        &telemetryWriter,
+        &equipment::ITelemetryWriter::persistenceError,
         &application,
-        [](const QString &message) {
-            qWarning().noquote() << message;
-        });
+        [](const QString &message) { qWarning().noquote() << message; });
+    fleet.restoreHistory();
 
-    if (!monitoringService.restoreHistory()) {
-        qWarning() << "The application will continue without restored history.";
+    QSettings preferences;
+    const auto selectionKey = QStringLiteral("dashboard/selectedDevice");
+    const auto themeKey = QStringLiteral("appearance/lightTheme");
+    const auto sizeKey = QStringLiteral("window/size");
+    const auto maximizedKey = QStringLiteral("window/maximized");
+    const auto selectedId = preferences.value(selectionKey).toUuid();
+    for (int row = 0; row < deviceModel.rowCount(); ++row) {
+        if (deviceModel.index(row).data(equipment::DeviceListModel::IdRole).toUuid() == selectedId) {
+            deviceModel.setCurrentIndex(row);
+            break;
+        }
     }
 
+    QVariantMap initialProperties{
+        {QStringLiteral("deviceModel"), QVariant::fromValue(&deviceModel)},
+        {QStringLiteral("lightTheme"), preferences.value(themeKey, false).toBool()},
+    };
+    const auto size = preferences.value(sizeKey).toSize();
+    if (!size.isEmpty()) {
+        initialProperties.insert(QStringLiteral("initialSize"),
+                                 size.boundedTo(application.primaryScreen()->availableSize()));
+    }
     QQmlApplicationEngine engine;
-    engine.setInitialProperties(QVariantMap{
-        {QStringLiteral("viewModel"), QVariant::fromValue(&viewModel)},
-    });
+    engine.setInitialProperties(initialProperties);
 
     QObject::connect(
         &engine,
@@ -129,13 +138,36 @@ int main(int argc, char *argv[])
         Qt::QueuedConnection);
 
     engine.loadFromModule(QStringLiteral("EquipmentMonitor"), QStringLiteral("Main"));
-    if (auto *window = qobject_cast<QWindow *>(engine.rootObjects().value(0))) {
-        equipment::applyWindowStyle(
-            window,
-            window->property("captionColor").value<QColor>(),
-            window->property("captionTextColor").value<QColor>());
+    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0))) {
+        const auto updateCaption = [window] {
+            equipment::applyWindowStyle(
+                window,
+                window->property("captionColor").value<QColor>(),
+                window->property("captionTextColor").value<QColor>());
+        };
+        updateCaption();
+        QObject::connect(window, &QQuickWindow::colorChanged, window, updateCaption, Qt::QueuedConnection);
+
+        if (preferences.value(maximizedKey, false).toBool()) {
+            window->showMaximized();
+        }
+        QObject::connect(&application, &QCoreApplication::aboutToQuit, window, [&, window] {
+            const auto states = window->windowStates();
+            if (states == Qt::WindowNoState) {
+                preferences.setValue(sizeKey, window->size());
+            }
+            preferences.setValue(maximizedKey, states.testFlag(Qt::WindowMaximized));
+            preferences.setValue(themeKey, window->property("lightTheme"));
+            const auto selected = deviceModel.index(deviceModel.currentIndex());
+            const auto id = selected.data(equipment::DeviceListModel::IdRole).toUuid();
+            preferences.setValue(selectionKey, id.toString(QUuid::WithoutBraces));
+            preferences.sync();
+            if (preferences.status() != QSettings::NoError) {
+                qWarning() << "Could not save dashboard preferences.";
+            }
+        });
     }
-    monitoringService.start();
+    fleet.start();
 
     return application.exec();
 }

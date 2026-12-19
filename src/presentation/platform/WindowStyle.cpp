@@ -32,7 +32,7 @@ void applyWindowStyle(QWindow *window, const QColor &caption, const QColor &text
     constexpr DWORD captionColor = 35;
     constexpr DWORD textColor = 36;
     const auto hwnd = reinterpret_cast<HWND>(window->winId());
-    const BOOL dark = TRUE;
+    const BOOL dark = caption.lightness() < 128 ? TRUE : FALSE;
     DwmSetWindowAttribute(hwnd, immersiveDarkMode, &dark, sizeof(dark));
 
     // Older Windows releases reject custom colors and keep their native palette.

@@ -18,8 +18,8 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: Theme.panelPadding
-        spacing: 12
+        anchors.margins: 16
+        spacing: 6
 
         RowLayout {
             Layout.fillWidth: true
@@ -32,7 +32,7 @@ Rectangle {
             }
 
             Text {
-                text: panel.unrecordedExcess ? "ABOVE THRESHOLD"
+                text: panel.unrecordedExcess ? "RULE MATCHED"
                       : panel.alarmActive ? "ACTIVE ALARM" : "NO ACTIVE ALARMS"
                 color: panel.alarmColor
                 font.pixelSize: 12
@@ -46,10 +46,10 @@ Rectangle {
         Text {
             Layout.fillWidth: true
             text: panel.unrecordedExcess
-                  ? "Temperature exceeds the threshold. No active alarm recorded."
+                  ? "Temperature matches the rule. No active alarm recorded."
                   : panel.message
             color: Theme.primaryText
-            font.pixelSize: 17
+            font.pixelSize: 15
             font.weight: Font.Medium
             wrapMode: Text.WordWrap
         }

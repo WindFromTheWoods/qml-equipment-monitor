@@ -16,22 +16,24 @@ MonitoringService::MonitoringService(
     ITelemetryWriter *telemetryWriter,
     ITelemetryRepository *telemetryRepository,
     IAlarmRepository *alarmRepository,
-    QUuid deviceId,
+    DeviceConfig config,
     AlarmRule alarmRule,
+    IAlarmRuleRepository *rules,
     QObject *parent)
     : QObject(parent)
     , m_transport(transport)
     , m_telemetryWriter(telemetryWriter)
     , m_telemetryRepository(telemetryRepository)
     , m_alarmRepository(alarmRepository)
-    , m_deviceId(std::move(deviceId))
+    , m_rules(rules)
+    , m_device{std::move(config), {}}
     , m_alarmRule(std::move(alarmRule))
 {
     Q_ASSERT(m_transport != nullptr);
     Q_ASSERT(m_telemetryWriter != nullptr);
     Q_ASSERT(m_telemetryRepository != nullptr);
     Q_ASSERT(m_alarmRepository != nullptr);
-    Q_ASSERT(!m_deviceId.isNull());
+    Q_ASSERT(!deviceId().isNull());
 
     connect(
         m_transport,
@@ -55,19 +57,29 @@ MonitoringService::MonitoringService(
         &MonitoringService::onAlarmPersisted);
 }
 
+const Device &MonitoringService::device() const noexcept
+{
+    return m_device;
+}
+
 QUuid MonitoringService::deviceId() const
 {
-    return m_deviceId;
+    return m_device.config.id;
 }
 
 DeviceStatus MonitoringService::status() const noexcept
 {
-    return m_status;
+    return m_device.state.status;
 }
 
 AlarmRule MonitoringService::alarmRule() const
 {
     return m_alarmRule;
+}
+
+bool MonitoringService::alarmConditionMet() const
+{
+    return m_lastSample && m_alarmEngine.matches(*m_lastSample, m_alarmRule);
 }
 
 const std::optional<TelemetrySample> &MonitoringService::lastSample() const noexcept
@@ -84,7 +96,7 @@ bool MonitoringService::restoreHistory(qsizetype maximumSamples)
 {
     QString errorMessage;
     const QList<TelemetrySample> samples = m_telemetryRepository->recentSamples(
-        m_deviceId,
+        deviceId(),
         m_alarmRule.metricKey,
         maximumSamples,
         &errorMessage);
@@ -94,7 +106,7 @@ bool MonitoringService::restoreHistory(qsizetype maximumSamples)
     }
 
     const qint64 totalSampleCount = m_telemetryRepository->sampleCount(
-        m_deviceId,
+        deviceId(),
         m_alarmRule.metricKey,
         &errorMessage);
     if (!errorMessage.isEmpty()) {
@@ -108,7 +120,7 @@ bool MonitoringService::restoreHistory(qsizetype maximumSamples)
     emit historyRestored(samples, totalSampleCount);
 
     auto restoredAlarm = m_alarmRepository->activeAlarm(
-        m_deviceId,
+        deviceId(),
         m_alarmRule.metricKey,
         &errorMessage);
     if (!errorMessage.isEmpty()) {
@@ -123,7 +135,9 @@ bool MonitoringService::restoreHistory(qsizetype maximumSamples)
 
 void MonitoringService::start()
 {
-    m_transport->start();
+    if (m_device.config.enabled) {
+        m_transport->start();
+    }
 }
 
 void MonitoringService::stop()
@@ -131,13 +145,20 @@ void MonitoringService::stop()
     m_transport->stop();
 }
 
-void MonitoringService::setAlarmRule(const AlarmRule &alarmRule)
+bool MonitoringService::setAlarmRule(const AlarmRule &alarmRule)
 {
     if (m_alarmRule.metricKey == alarmRule.metricKey
         && m_alarmRule.operation == alarmRule.operation
         && qFuzzyCompare(m_alarmRule.threshold, alarmRule.threshold)
-        && m_alarmRule.severity == alarmRule.severity) {
-        return;
+        && m_alarmRule.severity == alarmRule.severity
+        && m_alarmRule.enabled == alarmRule.enabled) {
+        return true;
+    }
+
+    QString error;
+    if (m_rules && !m_rules->save(deviceId(), alarmRule, &error)) {
+        emit persistenceError(error);
+        return false;
     }
 
     m_alarmRule = alarmRule;
@@ -146,6 +167,7 @@ void MonitoringService::setAlarmRule(const AlarmRule &alarmRule)
     if (m_lastSample.has_value()) {
         evaluateAlarm(*m_lastSample);
     }
+    return true;
 }
 
 void MonitoringService::acknowledgeAlarm()
@@ -156,15 +178,17 @@ void MonitoringService::acknowledgeAlarm()
     }
 
     m_telemetryWriter->enqueueAlarm(
-        AlarmWrite{m_deviceId, m_currentAlarm->metricKey, std::nullopt, m_currentAlarm->id});
+        AlarmWrite{deviceId(), m_currentAlarm->metricKey, std::nullopt, m_currentAlarm->id});
 }
 
 void MonitoringService::onTelemetryReceived(const TelemetrySample &sample)
 {
-    if (sample.deviceId != m_deviceId) {
+    if (!m_device.config.enabled || sample.deviceId != deviceId()) {
         return;
     }
 
+    m_device.state.lastSeen = QDateTime::currentDateTimeUtc();
+    emit lastSeenChanged();
     m_telemetryWriter->enqueue(sample);
 
     if (sample.metricKey == m_alarmRule.metricKey) {
@@ -176,11 +200,11 @@ void MonitoringService::onTelemetryReceived(const TelemetrySample &sample)
 
 void MonitoringService::onDeviceStatusChanged(DeviceStatus status)
 {
-    if (m_status == status) {
+    if (!m_device.config.enabled || m_device.state.status == status) {
         return;
     }
 
-    m_status = status;
+    m_device.state.status = status;
     emit statusChanged(status);
 }
 
@@ -191,12 +215,12 @@ void MonitoringService::evaluateAlarm(const TelemetrySample &sample)
     }
 
     m_telemetryWriter->enqueueAlarm(
-        AlarmWrite{m_deviceId, sample.metricKey, m_alarmEngine.evaluate(sample, m_alarmRule), {}});
+        AlarmWrite{deviceId(), sample.metricKey, m_alarmEngine.evaluate(sample, m_alarmRule), {}});
 }
 
 void MonitoringService::onAlarmPersisted(const Alarm &alarm)
 {
-    if (alarm.deviceId != m_deviceId || alarm.metricKey != m_alarmRule.metricKey) {
+    if (alarm.deviceId != deviceId() || alarm.metricKey != m_alarmRule.metricKey) {
         return;
     }
 

@@ -12,7 +12,7 @@ Rectangle {
     color: Theme.panelColor
     border.color: Theme.panelBorder
     border.width: 1
-    implicitHeight: 126
+    implicitHeight: 96
 
     Rectangle {
         width: 4
@@ -30,7 +30,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.rightMargin: 16
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 7
+        spacing: 3
 
         Text {
             text: card.label.toUpperCase()
@@ -42,9 +42,11 @@ Rectangle {
 
         Text {
             text: card.value
-            color: Theme.primaryText
+            color: card.accent
             font.pixelSize: 26
             font.weight: Font.DemiBold
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: 18
             elide: Text.ElideRight
             width: parent.width
         }

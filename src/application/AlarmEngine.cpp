@@ -11,7 +11,7 @@ bool AlarmEngine::matches(
     const TelemetrySample &sample,
     const AlarmRule &rule) const
 {
-    if (sample.metricKey != rule.metricKey) {
+    if (!rule.enabled || sample.metricKey != rule.metricKey) {
         return false;
     }
 

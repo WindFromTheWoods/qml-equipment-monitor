@@ -36,6 +36,9 @@ struct AlarmRule {
     ComparisonOperation operation{ComparisonOperation::GreaterThan}; ///< Threshold comparison.
     double threshold{0.0}; ///< Numeric threshold used by the comparison.
     AlarmSeverity severity{AlarmSeverity::Warning}; ///< Severity assigned to a matching alarm.
+    /** @brief Only enabled rules can trigger an alarm. */
+    bool enabled{true};
+    qint64 id{0}; ///< SQLite identity, zero for an unsaved rule.
 };
 
 } // namespace equipment
