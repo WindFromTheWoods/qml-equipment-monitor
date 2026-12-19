@@ -4,6 +4,9 @@
 
 #include <QDebug>
 
+#include <algorithm>
+#include <utility>
+
 namespace equipment {
 
 struct DeviceFleet::Session {
@@ -29,9 +32,9 @@ DeviceFleet::DeviceFleet(
 }
 
 bool DeviceFleet::loadConfiguration(
-    const IDeviceRepository &catalog, IAlarmRuleRepository &rules, QString &error)
+    IDeviceRepository &catalog, IAlarmRuleRepository &rules, QString &error)
 {
-    if (!m_sessions.empty()) {
+    if (m_catalog) {
         error = QStringLiteral("Device sessions already initialized.");
         return false;
     }
@@ -56,7 +59,28 @@ bool DeviceFleet::loadConfiguration(
         sessions.push_back(std::make_unique<Session>(
             device, rule.value_or(inactive), rules, m_writer, m_history, m_alarms));
     }
+    m_catalog = &catalog;
     m_sessions.swap(sessions);
+    return true;
+}
+
+bool DeviceFleet::removeDevice(const QUuid &id, QString &error)
+{
+    const auto it = std::find_if(m_sessions.begin(), m_sessions.end(), [&](const auto &session) {
+        return session->service.deviceId() == id;
+    });
+    if (it == m_sessions.end()) {
+        error = QStringLiteral("Unknown device: %1").arg(id.toString());
+        return false;
+    }
+    if (!m_catalog->remove(id, &error)) {
+        return false;
+    }
+
+    // Finish updating the fleet before QObject::destroyed notifies the list model.
+    auto removed = std::move(*it);
+    m_sessions.erase(it);
+    removed->service.stop();
     return true;
 }
 

@@ -14,15 +14,19 @@ public:
     DeviceFleet(ITelemetryWriter *writer, ITelemetryRepository *history, IAlarmRepository *alarms);
     ~DeviceFleet();
 
-    /** Load before exposing any view models. The rule repository must outlive the fleet. */
+    /** Load before exposing any view models. Both repositories must outlive the fleet. */
     [[nodiscard]] bool loadConfiguration(
-        const IDeviceRepository &catalog, IAlarmRuleRepository &rules, QString &error);
+        IDeviceRepository &catalog, IAlarmRuleRepository &rules, QString &error);
+
+    /** Delete the catalog entry and release its session, retaining historical data. */
+    [[nodiscard]] bool removeDevice(const QUuid &id, QString &error);
 
     [[nodiscard]] QList<TelemetryViewModel *> devices() const;
     void restoreHistory();
     void start();
 
 private:
+    IDeviceRepository *m_catalog{nullptr};
     ITelemetryWriter *m_writer;
     ITelemetryRepository *m_history;
     IAlarmRepository *m_alarms;

@@ -71,7 +71,7 @@ Worker thread                                 v      |
 
 `DeviceListModel` exposes `id`, `name`, `type`, `status`, `temperature`, `alarmState`, `lastSeen` and `enabled` alongside the existing dashboard roles. The alarm state is `Normal`, `Active` or `Acknowledged`. Live updates notify only the affected row and changed roles.
 
-Use `insertDevice(row, viewModel)` and `removeRow(row)` to change the displayed list. The fleet still owns the sessions and keeps monitoring removed devices. Selection follows the same device as rows move. Removing the selected device selects its successor, or the previous device at the end of the list. An empty list has index -1 and no current device.
+Use `insertDevice(row, viewModel)` and `removeRow(row)` to change the displayed list. Hidden sessions keep running. To delete a registered simulator, `DeviceFleet::removeDevice` first deletes its catalog entry and rules, then stops the session and releases its objects. If the database rejects deletion, monitoring continues. Selection follows the same device as rows move. Removing the selected device selects its successor, or the previous device at the end of the list. An empty list has index -1 and no current device.
 
 ### Device configuration and state
 
@@ -169,10 +169,12 @@ Run the test suite after building:
 ctest --test-dir build --output-on-failure --no-tests=error
 ```
 
-The project contains three CTest suites:
+The project contains five CTest suites:
 
+- `DeviceFleet`: registration, session teardown, signal disconnection, independent telemetry, alarms and recovery from a reopened database.
+- `Dashboard`: the QML sidebar, charts and controls with three live simulators running offscreen. Thresholds of 40, 45 and 120 °C give predictable active, acknowledged and normal states after acknowledging the second device.
 - `AlarmEngine`: rule evaluation, metric filtering and threshold behavior.
-- `SqlitePersistence`: migrations, history ordering, alarm lifecycle, restart restoration, write failure handling and ordered alarm operations.
+- `SqlitePersistence`: migrations from schema versions 1 and 2, preservation of measurements and alarms across UUIDs, configuration, restart restoration and write failure handling.
 - `AsyncTelemetryWriter`: bounded queues, timer-based flushing, batch persistence of 5,000 samples, retention and cleanup retry behavior.
 
 The [CI workflow](https://github.com/WindFromTheWoods/qml-equipment-monitor/actions/workflows/ci.yml) builds and tests the project on Linux/GCC, Windows/MSVC 2022 and Windows/MinGW 13.1. It also runs QML linting, generates API documentation on Linux and packages Windows runtime artifacts on successful builds.

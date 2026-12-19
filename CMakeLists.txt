@@ -161,6 +161,22 @@ qt_add_executable(test_device_fleet tests/test_device_fleet.cpp)
 target_link_libraries(test_device_fleet PRIVATE equipment_fleet Qt6::Test)
 add_test(NAME DeviceFleet COMMAND test_device_fleet)
 
+# Exercise the same dashboard sources and generated module descriptor as the app.
+qt_add_executable(test_dashboard tests/test_dashboard.cpp)
+qt_query_qml_module(equipment-monitor QMLDIR dashboard_qmldir)
+set_source_files_properties("${dashboard_qmldir}" PROPERTIES QT_RESOURCE_ALIAS qmldir)
+qt_add_resources(test_dashboard dashboard
+    PREFIX "/qt/qml/EquipmentMonitor"
+    FILES "${dashboard_qmldir}" ${dashboard_qml_files} ${dashboard_icons}
+)
+target_link_libraries(test_dashboard PRIVATE
+    equipment_fleet Qt6::Quick Qt6::QuickControls2 Qt6::Test
+)
+add_test(NAME Dashboard COMMAND test_dashboard)
+set_tests_properties(Dashboard PROPERTIES ENVIRONMENT
+    "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_QUICK_CONTROLS_STYLE=Basic"
+)
+
 qt_add_executable(test_alarm_engine
     tests/test_alarm_engine.cpp
 )

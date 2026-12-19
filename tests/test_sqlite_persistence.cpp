@@ -204,9 +204,20 @@ void TestSqlitePersistence::upgradesExistingDatabase()
     const auto path = directory.filePath(QStringLiteral("upgrade.sqlite"));
     QString error;
     const QUuid device(QStringLiteral("{9ad485f6-d455-4e19-92df-828aacdac061}"));
-    const auto sample = temperatureSample(device, 95.0, QDateTime::currentDateTimeUtc());
-    const auto alarm = AlarmEngine{}.evaluate(sample, temperatureRule());
+    // Include a historical device that is absent from the migration's default catalog.
+    const QUuid legacy(QStringLiteral("{fa41d244-0544-41ed-89e2-7f6f178b9fee}"));
+    const auto start = QDateTime::fromString(QStringLiteral("2025-03-04T12:15:00.123Z"), Qt::ISODateWithMs);
+    const QList<TelemetrySample> compressor{
+        temperatureSample(device, 72.5, start),
+        temperatureSample(device, 95.25, start.addMSecs(500)),
+    };
+    const QList<TelemetrySample> archived{
+        temperatureSample(legacy, 67.75, start),
+        temperatureSample(legacy, 69.5, start.addMSecs(500)),
+    };
+    auto alarm = AlarmEngine{}.evaluate(compressor.last(), temperatureRule());
     QVERIFY(alarm.has_value());
+    alarm->state = AlarmState::Acknowledged;
     {
         SqliteDatabase database(path);
         QVERIFY2(database.open(&error), qPrintable(error));
@@ -219,33 +230,59 @@ void TestSqlitePersistence::upgradesExistingDatabase()
         }
         QVERIFY(query.exec(QStringLiteral("DELETE FROM schema_migrations WHERE version > %1").arg(version)));
         SqliteTelemetryRepository telemetry(&database);
-        QVERIFY(telemetry.save(sample));
+        QVERIFY2(telemetry.saveBatch(compressor + archived, &error), qPrintable(error));
         SqliteAlarmRepository alarms(&database);
         QVERIFY(alarms.save(*alarm));
     }
 
+    {
+        SqliteDatabase database(path);
+        QVERIFY2(database.open(&error), qPrintable(error));
+        QSqlQuery query(database.connection());
+        QVERIFY(query.exec(QStringLiteral("SELECT MAX(version) FROM schema_migrations")));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(0).toInt(), 3);
+        QVERIFY(query.exec(QStringLiteral("PRAGMA index_info(idx_telemetry_time)")));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(2).toString(), QStringLiteral("timestamp_utc"));
+    }
+
+    // Reopen the migrated file to check the committed history and catalog.
     SqliteDatabase database(path);
     QVERIFY2(database.open(&error), qPrintable(error));
-    QSqlQuery query(database.connection());
-    QVERIFY(query.exec(QStringLiteral("SELECT MAX(version) FROM schema_migrations")));
-    QVERIFY(query.next());
-    QCOMPARE(query.value(0).toInt(), 3);
-    QVERIFY(query.exec(QStringLiteral("PRAGMA index_info(idx_telemetry_time)")));
-    QVERIFY(query.next());
-    QCOMPARE(query.value(2).toString(), QStringLiteral("timestamp_utc"));
     SqliteTelemetryRepository telemetry(&database);
-    QCOMPARE(telemetry.sampleCount(device, QStringLiteral("temperature")), 1);
+    for (const auto &expected : {compressor, archived}) {
+        const auto id = expected.first().deviceId;
+        QCOMPARE(telemetry.sampleCount(id, alarm->metricKey), expected.size());
+        const auto actual = telemetry.recentSamples(id, alarm->metricKey, expected.size(), &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(actual.size(), expected.size());
+        for (qsizetype i = 0; i < expected.size(); ++i) {
+            QCOMPARE(actual[i].deviceId, expected[i].deviceId);
+            QCOMPARE(actual[i].metricKey, expected[i].metricKey);
+            QCOMPARE(actual[i].value, expected[i].value);
+            QCOMPARE(actual[i].unit, expected[i].unit);
+            QCOMPARE(actual[i].timestamp, expected[i].timestamp);
+        }
+    }
     SqliteAlarmRepository alarms(&database);
-    const auto restored = alarms.activeAlarm(device, sample.metricKey);
-    QVERIFY(restored.has_value());
+    const auto restored = alarms.activeAlarm(device, alarm->metricKey, &error);
+    QVERIFY2(restored.has_value(), qPrintable(error));
     QCOMPARE(restored->id, alarm->id);
+    QCOMPARE(restored->deviceId, alarm->deviceId);
+    QCOMPARE(restored->metricKey, alarm->metricKey);
+    QCOMPARE(restored->measuredValue, alarm->measuredValue);
+    QCOMPARE(restored->threshold, alarm->threshold);
+    QCOMPARE(restored->severity, alarm->severity);
+    QCOMPARE(restored->state, alarm->state);
+    QCOMPARE(restored->raisedAt, alarm->raisedAt);
     SqliteDeviceRepository devices(&database);
     SqliteAlarmRuleRepository rules(&database);
     const auto catalog = devices.devices(&error);
     QCOMPARE(catalog.size(), 3);
     QCOMPARE(catalog.first().id, device);
     for (const auto &config : catalog) {
-        const auto rule = rules.rule(config.id, sample.metricKey, &error);
+        const auto rule = rules.rule(config.id, alarm->metricKey, &error);
         QVERIFY2(rule.has_value(), qPrintable(error));
         QCOMPARE(rule->threshold, 80.0);
         QCOMPARE(rule->operation, ComparisonOperation::GreaterThan);

@@ -15,6 +15,7 @@
 
 #include <QAbstractItemModelTester>
 #include <QElapsedTimer>
+#include <QPointer>
 #include <QSignalSpy>
 #include <QSqlQuery>
 #include <QTemporaryDir>
@@ -28,10 +29,96 @@ class TestDeviceFleet final : public QObject {
     Q_OBJECT
 
 private slots:
+    void registersAndRemovesRunningDevice();
     void updatesOnlyAffectedRowsAndRoles();
     void isolatesDevicesAcrossSelectionAndRestart();
     void appliesStoredConfigurationAndRejectsFailedEdits();
 };
+
+void TestDeviceFleet::registersAndRemovesRunningDevice()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto path = directory.filePath(QStringLiteral("registration.sqlite"));
+    const auto metric = QStringLiteral("temperature");
+    const DeviceConfig config{QUuid::createUuid(), QStringLiteral("Pump D-10"),
+                              QStringLiteral("Pump"), QStringLiteral("Standby circuit")};
+    QString error;
+    qint64 finalCount = 0;
+    {
+        SqliteDatabase database(path);
+        QVERIFY2(database.openForUi(&error), qPrintable(error));
+        SqliteDeviceRepository catalog(&database);
+        SqliteAlarmRuleRepository rules(&database);
+        SqliteTelemetryRepository telemetry(&database);
+        SqliteAlarmRepository alarms(&database);
+        QVERIFY2(catalog.save(config, &error), qPrintable(error));
+        const AlarmRule rule{.metricKey = metric, .threshold = 40.0};
+        QVERIFY2(rules.save(config.id, rule, &error), qPrintable(error));
+
+        AsyncTelemetryWriter writer(path);
+        QVERIFY2(writer.start(&error), qPrintable(error));
+        DeviceFleet fleet(&writer, &telemetry, &alarms);
+        QVERIFY2(fleet.loadConfiguration(catalog, rules, error), qPrintable(error));
+        DeviceListModel model(fleet.devices());
+        QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QCOMPARE(model.rowCount(), 4);
+        model.setCurrentIndex(3);
+        QPointer<TelemetryViewModel> selected = fleet.devices().last();
+        QCOMPARE(selected->deviceId(), config.id);
+        QCOMPARE(model.currentDevice(), selected.data());
+        QSignalSpy destroyed(selected.data(), &QObject::destroyed);
+        QSignalSpy removed(&model, &DeviceListModel::rowsRemoved);
+        QSignalSpy updates(selected.data(), &TelemetryViewModel::telemetryChanged);
+        fleet.start();
+        QTRY_VERIFY(selected->alarmActive() && updates.count() >= 2);
+        QCOMPARE(model.onlineCount(), 4);
+
+        // A failed catalog edit must keep the active session and selection intact.
+        QSqlQuery query(database.connection());
+        QVERIFY(query.exec(QStringLiteral("PRAGMA query_only = ON")));
+        QVERIFY(!fleet.removeDevice(config.id, error));
+        QVERIFY(!error.isEmpty());
+        QVERIFY(selected && selected->online());
+        QCOMPARE(model.currentDevice(), selected.data());
+        QVERIFY(removed.isEmpty());
+        QVERIFY(query.exec(QStringLiteral("PRAGMA query_only = OFF")));
+
+        finalCount = selected->sampleCount();
+        QVERIFY2(fleet.removeDevice(config.id, error), qPrintable(error));
+        QVERIFY(selected.isNull());
+        QCOMPARE(destroyed.count(), 1);
+        QCOMPARE(removed.count(), 1);
+        QCOMPARE(model.rowCount(), 3);
+        QCOMPARE(model.onlineCount(), 3);
+        QCOMPARE(fleet.devices().size(), 3);
+        QCOMPARE(model.currentDevice(), fleet.devices().last());
+        QVERIFY(!fleet.removeDevice(config.id, error));
+        QCOMPARE(removed.count(), 1);
+
+        // Allow queued writer signals and two more simulator ticks to run.
+        const auto survivors = fleet.devices();
+        QList<qint64> previous;
+        for (auto *device : survivors) {
+            previous.append(device->sampleCount());
+        }
+        for (qsizetype i = 0; i < survivors.size(); ++i) {
+            QTRY_VERIFY(survivors[i]->sampleCount() >= previous[i] + 2);
+            QVERIFY(survivors[i]->online());
+        }
+        QCOMPARE(updates.count(), finalCount);
+        QVERIFY2(writer.flush(&error), qPrintable(error));
+        QCOMPARE(telemetry.sampleCount(config.id, metric), finalCount);
+    }
+
+    SqliteDatabase reopened(path);
+    QVERIFY2(reopened.open(&error), qPrintable(error));
+    QCOMPARE(SqliteDeviceRepository(&reopened).devices().size(), 3);
+    QVERIFY(!SqliteAlarmRuleRepository(&reopened).rule(config.id, metric, &error));
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(SqliteTelemetryRepository(&reopened).sampleCount(config.id, metric), finalCount);
+    QVERIFY(SqliteAlarmRepository(&reopened).activeAlarm(config.id, metric).has_value());
+}
 
 void TestDeviceFleet::appliesStoredConfigurationAndRejectsFailedEdits()
 {
@@ -232,17 +319,16 @@ void TestDeviceFleet::isolatesDevicesAcrossSelectionAndRestart()
     QVERIFY(directory.isValid());
     const auto path = directory.filePath(QStringLiteral("fleet.sqlite"));
     QString error;
-    SqliteDatabase database(path);
-    QVERIFY2(database.open(&error), qPrintable(error));
-    SqliteTelemetryRepository telemetry(&database);
-    SqliteAlarmRepository alarms(&database);
-    SqliteDeviceRepository catalog(&database);
-    SqliteAlarmRuleRepository rules(&database);
-    AsyncTelemetryWriter writer(path);
-    QVERIFY2(writer.start(&error), qPrintable(error));
-
     QList<QVariantList> series;
     {
+        SqliteDatabase database(path);
+        QVERIFY2(database.open(&error), qPrintable(error));
+        SqliteTelemetryRepository telemetry(&database);
+        SqliteAlarmRepository alarms(&database);
+        SqliteDeviceRepository catalog(&database);
+        SqliteAlarmRuleRepository rules(&database);
+        AsyncTelemetryWriter writer(path);
+        QVERIFY2(writer.start(&error), qPrintable(error));
         DeviceFleet fleet(&writer, &telemetry, &alarms);
         QVERIFY2(fleet.loadConfiguration(catalog, rules, error), qPrintable(error));
         fleet.restoreHistory();
@@ -299,7 +385,7 @@ void TestDeviceFleet::isolatesDevicesAcrossSelectionAndRestart()
             device->stopMonitoring();
             series.append(device->temperatureSeries());
         }
-        selected->setAlarmThreshold(40);
+        selected->setAlarmThreshold(45);
         model.setCurrentIndex(0);
         QCOMPARE(devices[0]->alarmThreshold(), 80);
         devices[0]->setAlarmThreshold(40);
@@ -318,6 +404,15 @@ void TestDeviceFleet::isolatesDevicesAcrossSelectionAndRestart()
         QVERIFY2(writer.flush(&error), qPrintable(error));
     }
 
+    // Start from a new connection and worker so no in-memory state can mask a failed save.
+    SqliteDatabase database(path);
+    QVERIFY2(database.open(&error), qPrintable(error));
+    SqliteTelemetryRepository telemetry(&database);
+    SqliteAlarmRepository alarms(&database);
+    SqliteDeviceRepository catalog(&database);
+    SqliteAlarmRuleRepository rules(&database);
+    AsyncTelemetryWriter writer(path);
+    QVERIFY2(writer.start(&error), qPrintable(error));
     const QUuid legacyId(QStringLiteral("{9ad485f6-d455-4e19-92df-828aacdac061}"));
     QCOMPARE(telemetry.sampleCount(legacyId, QStringLiteral("temperature")), 1);
     DeviceFleet restored(&writer, &telemetry, &alarms);
@@ -326,7 +421,7 @@ void TestDeviceFleet::isolatesDevicesAcrossSelectionAndRestart()
     const auto devices = restored.devices();
     QCOMPARE(devices.size(), series.size());
     QCOMPARE(devices[0]->alarmThreshold(), 40);
-    QCOMPARE(devices[1]->alarmThreshold(), 40);
+    QCOMPARE(devices[1]->alarmThreshold(), 45);
     QCOMPARE(devices[2]->alarmThreshold(), 120);
     for (qsizetype i = 0; i < devices.size(); ++i) {
         QVERIFY(!devices[i]->lastSeen().isValid());
