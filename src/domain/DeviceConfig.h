@@ -7,8 +7,8 @@ namespace equipment {
 
 /** @brief Identifies the telemetry source configured for a device. */
 enum class TransportType {
-    Simulator,
-    MQTT
+    Simulator = 0,
+    MQTT = 1
 };
 
 /** Persistent settings, independent of any monitoring session. */
@@ -25,6 +25,18 @@ struct DeviceConfig {
     TransportType transportType{TransportType::Simulator};
     /** @brief Allows monitoring to start without changing the saved configuration. */
     bool enabled{true};
+
+    /** @brief Stable protocol label shared by all device views. */
+    [[nodiscard]] QString transportName() const
+    {
+        switch (transportType) {
+        case TransportType::Simulator:
+            return QStringLiteral("Simulator");
+        case TransportType::MQTT:
+            return QStringLiteral("MQTT");
+        }
+        return QStringLiteral("Unknown");
+    }
 };
 
 } // namespace equipment

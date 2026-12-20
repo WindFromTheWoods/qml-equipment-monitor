@@ -18,6 +18,12 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS
     Sql
     Test
 )
+find_package(Qt6Mqtt 6.8 QUIET)
+option(EQUIPMENT_WITH_MQTT "Enable MQTT device sessions" ${Qt6Mqtt_FOUND})
+if(EQUIPMENT_WITH_MQTT AND NOT TARGET Qt6::Mqtt)
+    message(FATAL_ERROR "EQUIPMENT_WITH_MQTT requires the Qt MQTT module")
+endif()
+message(STATUS "MQTT device sessions: ${EQUIPMENT_WITH_MQTT}")
 find_package(Doxygen QUIET)
 
 qt_standard_project_setup(REQUIRES 6.8)
@@ -56,6 +62,8 @@ qt_add_library(equipment_infrastructure STATIC
     src/infrastructure/AsyncTelemetryWriter.h
     src/infrastructure/SimulatedTransport.cpp
     src/infrastructure/SimulatedTransport.h
+    src/infrastructure/TransportFactory.cpp
+    src/infrastructure/TransportFactory.h
     src/infrastructure/SqliteAlarmRepository.cpp
     src/infrastructure/SqliteAlarmRepository.h
     src/infrastructure/SqliteAlarmRuleRepository.cpp
@@ -75,6 +83,15 @@ target_link_libraries(equipment_infrastructure PUBLIC
     Qt6::Core
     Qt6::Sql
 )
+
+if(EQUIPMENT_WITH_MQTT)
+    target_sources(equipment_infrastructure PRIVATE
+        src/infrastructure/MqttTransport.cpp
+        src/infrastructure/MqttTransport.h
+    )
+    target_link_libraries(equipment_infrastructure PRIVATE Qt6::Mqtt)
+    target_compile_definitions(equipment_infrastructure PRIVATE EQUIPMENT_WITH_MQTT)
+endif()
 
 qt_add_library(equipment_presentation STATIC
     src/presentation/DeviceListModel.cpp
@@ -160,6 +177,14 @@ set_target_properties(equipment-monitor PROPERTIES
 qt_add_executable(test_device_fleet tests/test_device_fleet.cpp)
 target_link_libraries(test_device_fleet PRIVATE equipment_fleet Qt6::Test)
 add_test(NAME DeviceFleet COMMAND test_device_fleet)
+
+qt_add_executable(test_transport_factory tests/test_transport_factory.cpp)
+target_link_libraries(test_transport_factory PRIVATE equipment_infrastructure Qt6::Test)
+if(EQUIPMENT_WITH_MQTT)
+    target_compile_definitions(test_transport_factory PRIVATE EQUIPMENT_WITH_MQTT)
+    target_link_libraries(test_transport_factory PRIVATE Qt6::Network)
+endif()
+add_test(NAME TransportFactory COMMAND test_transport_factory)
 
 # Exercise the same dashboard sources and generated module descriptor as the app.
 qt_add_executable(test_dashboard tests/test_dashboard.cpp)

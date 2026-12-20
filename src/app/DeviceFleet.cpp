@@ -1,6 +1,6 @@
 #include "app/DeviceFleet.h"
 
-#include "infrastructure/SimulatedTransport.h"
+#include "infrastructure/TransportFactory.h"
 
 #include <QDebug>
 
@@ -11,18 +11,19 @@ namespace equipment {
 
 /** @brief Owns one device pipeline in dependency order for safe reverse destruction. */
 struct DeviceFleet::Session {
-    /** @brief Generates samples for the configured device UUID. */
-    SimulatedTransport transport;
+    /** @brief Outlives the service that borrows it. */
+    std::unique_ptr<IDeviceTransport> transport;
     /** @brief Coordinates persistence and alarm evaluation for this device. */
     MonitoringService service;
     /** @brief Exposes the session to the dashboard until the device is removed. */
     TelemetryViewModel viewModel;
 
-    /** @brief Connects the simulator and view model to the service using shared storage. */
-    Session(const DeviceConfig &config, const AlarmRule &rule, IAlarmRuleRepository &rules,
+    /** @brief Binds the owned transport and shared storage to this device. */
+    Session(std::unique_ptr<IDeviceTransport> source, const DeviceConfig &config,
+            const AlarmRule &rule, IAlarmRuleRepository &rules,
             ITelemetryWriter *writer, ITelemetryRepository *history, IAlarmRepository *alarms)
-        : transport(config.id)
-        , service(&transport, writer, history, alarms, config, rule, &rules)
+        : transport(std::move(source))
+        , service(transport.get(), writer, history, alarms, config, rule, &rules)
         , viewModel(&service)
     {
     }
@@ -50,7 +51,8 @@ bool DeviceFleet::loadConfiguration(
 
     std::vector<std::unique_ptr<Session>> sessions;
     for (const auto &device : configs) {
-        if (device.transportType != TransportType::Simulator) {
+        auto transport = TransportFactory::create(device);
+        if (!transport) {
             qWarning() << "Unsupported transport for" << device.name;
             continue;
         }
@@ -62,7 +64,8 @@ bool DeviceFleet::loadConfiguration(
         // A missing rule must not silently enable alarms on the next launch.
         const AlarmRule inactive{.metricKey = metric, .threshold = 80.0, .enabled = false};
         sessions.push_back(std::make_unique<Session>(
-            device, rule.value_or(inactive), rules, m_writer, m_history, m_alarms));
+            std::move(transport), device, rule.value_or(inactive), rules,
+            m_writer, m_history, m_alarms));
     }
     m_catalog = &catalog;
     m_sessions.swap(sessions);

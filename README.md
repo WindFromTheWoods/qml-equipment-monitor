@@ -79,11 +79,36 @@ Migration 3 creates `devices` and `alarm_rules` in one transaction. It inserts t
 
 `IDeviceRepository` and `IAlarmRuleRepository` provide access through `SqliteDeviceRepository` and `SqliteAlarmRuleRepository`. Each device can have one rule per metric. The dashboard uses the temperature rule. Missing or disabled rules do not trigger alarms. A threshold edit takes effect after SQLite accepts it. Removing a device deletes its rules and retains historical measurements and alarm records.
 
-`DeviceConfig` contains the stable UUID, display name, equipment type, description, transport type and enabled flag. Only the simulator is implemented. MQTT entries are skipped with a warning. A disabled simulator remains visible and can load its history, but cannot start monitoring. The Start and Stop buttons control the current session independently of the stored enabled flag.
+`TransportFactory::create` selects a stopped adapter from `DeviceConfig`. Each session owns its transport and lends it to `MonitoringService`. Disabled devices with supported transports remain visible and can load history. Start and Stop affect the current session without changing the saved enabled flag.
 
 On normal exit, `QSettings` saves the window size, maximized state, light or dark theme and selected device UUID. If the selected device is unavailable on startup, the dashboard selects the first available device.
 
 `DeviceState` holds the connection status and `lastSeen`, the UTC time when the service received the latest live sample of any metric. It starts unset each session and survives a stop. The dashboard's “Last update” shows the temperature sample's own timestamp, which can come from restored history.
+
+### MQTT temperature input
+
+CMake enables MQTT on a fresh configuration when it finds Qt MQTT. Use
+`-DEQUIPMENT_WITH_MQTT=ON` to require it or `OFF` for a simulator-only build.
+For a separate Qt MQTT build, set `Qt6Mqtt_DIR` to the directory containing
+`Qt6MqttConfig.cmake` and make the matching runtime library available.
+Without the module, the fleet skips MQTT devices with a warning.
+
+1. Start a local MQTT 3.1.1 broker. The default endpoint is `127.0.0.1:1883`.
+   Set `EQUIPMENT_MQTT_HOST` and `EQUIPMENT_MQTT_PORT` before launch to override it.
+   This adapter uses anonymous, unencrypted TCP on a trusted test network.
+2. Save an enabled device with `TransportType::MQTT` via the repository
+   (SQLite `devices.transport_type = 1`). Use a distinct UUID to keep its
+   history separate from simulator data. Restart the monitor.
+3. Publish a finite numeric Celsius value to `equipment/<uuid>/temperature`
+   using the lowercase UUID without braces. Example for a matching catalog entry
+
+   ```sh
+   mosquitto_pub -h 127.0.0.1 -t equipment/25bbd3a6-17a0-4c65-9709-635ea0541df8/temperature -m 72.5
+   ```
+
+Online means the broker accepted the subscription. Samples use UTC receipt
+time. Invalid values are ignored. Connection loss, subscription rejection or
+a 10-second setup timeout reports Error. Use Start to retry.
 
 ### Asynchronous persistence
 
@@ -169,7 +194,9 @@ Run the test suite after building:
 ctest --test-dir build --output-on-failure --no-tests=error
 ```
 
-The project contains five CTest suites:
+The project contains six CTest suites:
+
+- `TransportFactory` checks simulator identity and unsupported protocols. MQTT builds also test subscription acceptance, rejection and temperature delivery using a loopback TCP server.
 
 - `DeviceFleet`: registration, session teardown, signal disconnection, independent telemetry, alarms and recovery from a reopened database.
 - `Dashboard`: the QML sidebar, charts and controls with three live simulators running offscreen. Thresholds of 40, 45 and 120 °C give predictable active, acknowledged and normal states after acknowledging the second device.
@@ -199,14 +226,14 @@ Open `build/docs/html/index.html`.
 - [x] Configurable retention and cleanup
 - [x] Unit and integration tests, cross-platform CI
 - [x] Multi-device monitoring with QAbstractListModel
-- [ ] Real device transport (MQTT or Modbus TCP)
+- [x] Optional MQTT temperature input
 - [x] Persistent device configuration, per-device thresholds and dashboard preferences
 - [ ] Browse alarm history
 - [ ] Persistence metrics and performance benchmarks
 
 ## Current scope
 
-This is a personal engineering portfolio project and a working foundation for an industrial monitoring client. The current transport is simulated; real hardware integration and remote device control are not yet implemented. It is not intended for safety-critical production use.
+This portfolio project supports simulation and read-only MQTT temperature input. Remote device control is outside its current scope. It is not intended for safety-critical production use.
 
 ## Author and license
 

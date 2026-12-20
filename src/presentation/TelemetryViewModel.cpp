@@ -78,8 +78,7 @@ QString TelemetryViewModel::description() const
 
 QString TelemetryViewModel::transportType() const
 {
-    return m_monitoringService->device().config.transportType == TransportType::MQTT
-        ? QStringLiteral("MQTT") : QStringLiteral("Simulator");
+    return m_monitoringService->device().config.transportName();
 }
 
 bool TelemetryViewModel::deviceEnabled() const noexcept
