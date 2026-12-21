@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(EquipmentMonitor
-    VERSION 1.2.0
+    VERSION 1.3.0
     DESCRIPTION "Desktop equipment telemetry monitor"
     LANGUAGES CXX
 )
@@ -191,11 +191,22 @@ add_test(NAME DeviceFleet COMMAND test_device_fleet)
 
 qt_add_executable(test_transport_factory tests/test_transport_factory.cpp)
 target_link_libraries(test_transport_factory PRIVATE equipment_infrastructure Qt6::Test)
+add_test(NAME TransportFactory COMMAND test_transport_factory)
+
+qt_add_executable(test_mqtt_parser tests/test_mqtt_parser.cpp)
+target_link_libraries(test_mqtt_parser PRIVATE equipment_infrastructure Qt6::Test)
+add_test(NAME MqttParser COMMAND test_mqtt_parser)
+
+qt_add_executable(test_device_management tests/test_device_management.cpp)
+target_link_libraries(test_device_management PRIVATE equipment_fleet Qt6::Test)
+add_test(NAME DeviceManagement COMMAND test_device_management)
+
 if(EQUIPMENT_WITH_MQTT)
     target_compile_definitions(test_transport_factory PRIVATE EQUIPMENT_WITH_MQTT)
-    target_link_libraries(test_transport_factory PRIVATE Qt6::Network)
+    qt_add_executable(test_mqtt_transport tests/test_mqtt_transport.cpp)
+    target_link_libraries(test_mqtt_transport PRIVATE equipment_infrastructure Qt6::Test Qt6::Network)
+    add_test(NAME MqttTransport COMMAND test_mqtt_transport)
 endif()
-add_test(NAME TransportFactory COMMAND test_transport_factory)
 
 # Exercise the same dashboard sources and generated module descriptor as the app.
 qt_add_executable(test_dashboard tests/test_dashboard.cpp)

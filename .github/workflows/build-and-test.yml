@@ -80,8 +80,8 @@ jobs:
           python3 -m venv build/simulator-env
           build/simulator-env/bin/python -m pip install -r tools/mqtt-simulator/requirements.txt
           docker compose up -d --wait mosquitto
-          EQUIPMENT_TEST_MOSQUITTO=1 ./build/linux-gcc/test_transport_factory mosquitto
-          EQUIPMENT_TEST_PYTHON="$PWD/build/simulator-env/bin/python" ./build/linux-gcc/test_transport_factory externalSimulator
+          EQUIPMENT_TEST_MOSQUITTO=1 ./build/linux-gcc/test_mqtt_transport mosquitto
+          EQUIPMENT_TEST_PYTHON="$PWD/build/simulator-env/bin/python" ./build/linux-gcc/test_mqtt_transport externalSimulator
 
       - name: Run QML static analysis
         run: cmake --build --preset ${{ matrix.preset }} --target all_qmllint

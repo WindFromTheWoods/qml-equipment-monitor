@@ -130,7 +130,7 @@ Start Mosquitto and build the MQTT-enabled Qt tests. In a Linux shell with
 the Python environment activated, run from the repository root:
 
 ```sh
-EQUIPMENT_TEST_PYTHON="$(command -v python)" ./build/linux-gcc/test_transport_factory externalSimulator
+EQUIPMENT_TEST_PYTHON="$(command -v python)" ./build/linux-gcc/test_mqtt_transport externalSimulator
 ```
 
 The test chooses a temporary UUID, launches all six scenarios plus silent

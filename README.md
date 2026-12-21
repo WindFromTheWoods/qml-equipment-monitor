@@ -8,7 +8,7 @@
 
 A cross-platform desktop application for industrial equipment monitoring, built with modern C++, Qt 6 and QML. It combines live telemetry visualization, persistent alarm management and asynchronous SQLite storage in a layered architecture.
 
-Version 1.2.0 monitors three simulated devices concurrently. Select Compressor A-17, Pump B-04 or Motor C-12 in the sidebar to view its chart and control its monitoring. The header counts all online devices, including those in alarm. A red dot indicates an unresolved alarm, including on devices in the background. The transport abstraction provides a foundation for integrating real industrial devices without coupling their communication protocols to the UI.
+Version 1.3.0 monitors simulated devices and external MQTT publishers side by side. Build with `-DEQUIPMENT_WITH_MQTT=ON` and Eclipse Paho C to receive live telemetry. The default simulator-only build starts with three example devices. Use **Manage devices** to update the catalog without restarting. The header counts devices receiving live data, including those in alarm.
 
 ![Equipment Monitor — live telemetry dashboard](docs/screenshots/dashboard.png)
 
@@ -159,7 +159,7 @@ for scenario commands and how to use an existing broker without Qt or Docker.
 4. Run `docker compose down` when finished. To exercise the broker without
    editing the catalog, run the Linux CI smoke test from the project root
    with the broker up:
-   `EQUIPMENT_TEST_MOSQUITTO=1 ./build-v1-mqtt/test_transport_factory mosquitto`.
+   `EQUIPMENT_TEST_MOSQUITTO=1 ./build-v1-mqtt/test_mqtt_transport mosquitto`.
 
 #### Wire contract
 
@@ -299,14 +299,16 @@ Run the test suite after building:
 ctest --test-dir build --output-on-failure --no-tests=error
 ```
 
-The project contains six CTest suites:
+The project runs eight CTest suites by default and nine in MQTT builds.
 
-- `TransportFactory` checks simulator identity and unsupported protocols. MQTT builds also test subscription acceptance, rejection and temperature delivery using a loopback TCP server.
-
+- `TransportFactory` checks independent transport ownership, UUID routing and unsupported protocols.
+- `MqttParser` checks JSON validation, measurement units, UTC conversion, duplicate sequences and invalid status messages. It runs without a broker or Paho.
+- `MqttTransport` (MQTT builds) tests simultaneous devices, subscriptions, disconnects, retry delays, stale telemetry and recovery on loopback. Linux CI also runs the Mosquitto and external simulator cases explicitly.
+- `DeviceManagement` registers and deletes active devices, reopens SQLite with fresh sessions and verifies configuration and history recovery.
 - `DeviceFleet`: registration, session teardown, signal disconnection, independent telemetry, alarms and recovery from a reopened database.
 - `Dashboard`: the QML sidebar, charts and controls with three live simulators running offscreen. Thresholds of 40, 45 and 120 °C give predictable active, acknowledged and normal states after acknowledging the second device.
 - `AlarmEngine`: rule evaluation, metric filtering and threshold behavior.
-- `SqlitePersistence`: migrations from schema versions 1 and 2, preservation of measurements and alarms across UUIDs, configuration, restart restoration and write failure handling.
+- `SqlitePersistence`: migrations from schema versions 1, 2 and 3, preservation of measurements and alarms across UUIDs, configuration, restart restoration and write failure handling.
 - `AsyncTelemetryWriter`: bounded queues, timer-based flushing, batch persistence of 5,000 samples, retention and cleanup retry behavior.
 
 The [CI workflow](https://github.com/WindFromTheWoods/qml-equipment-monitor/actions/workflows/ci.yml) builds and tests the project on Linux/GCC, Windows/MSVC 2022 and Windows/MinGW 13.1. It also runs QML linting, generates API documentation on Linux and packages Windows runtime artifacts on successful builds.
