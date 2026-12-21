@@ -94,6 +94,9 @@ public:
     void acknowledgeAlarm();
 
 signals:
+    /** @brief Broker state or monitoring intent changed. */
+    void connectionChanged();
+
     /** @brief A live measurement updated the UTC receipt time. */
     void lastSeenChanged();
 

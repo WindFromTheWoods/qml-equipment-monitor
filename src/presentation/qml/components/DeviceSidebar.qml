@@ -63,7 +63,7 @@ Rectangle {
             required property bool online
             required property bool alarmActive
             readonly property bool selected: index === sidebar.deviceModel.currentIndex
-            readonly property string connection: statusText === "Disconnected" ? "Offline" : statusText
+            readonly property string connection: statusText
             readonly property string summary: alarmActive ? (online ? "Alarm" : "Alarm · " + connection)
                                                          : connection
             readonly property color statusColor: alarmActive ? Theme.danger

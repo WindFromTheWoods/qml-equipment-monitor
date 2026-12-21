@@ -16,6 +16,8 @@ TelemetryViewModel::TelemetryViewModel(MonitoringService *monitoringService, QOb
     , m_monitoringService(monitoringService)
 {
     Q_ASSERT(m_monitoringService != nullptr);
+    connect(m_monitoringService, &MonitoringService::connectionChanged,
+            this, &TelemetryViewModel::connectionChanged);
     connect(this, &TelemetryViewModel::telemetryChanged, this, &TelemetryViewModel::alarmConditionChanged);
     connect(this, &TelemetryViewModel::thresholdChanged, this, &TelemetryViewModel::alarmConditionChanged);
 
@@ -116,6 +118,16 @@ bool TelemetryViewModel::online() const noexcept
     return m_monitoringService->status() == DeviceStatus::Online;
 }
 
+bool TelemetryViewModel::monitoringActive() const noexcept
+{
+    return m_monitoringService->device().state.monitoringActive;
+}
+
+bool TelemetryViewModel::brokerConnected() const noexcept
+{
+    return m_monitoringService->device().state.broker != BrokerStatus::Disconnected;
+}
+
 QString TelemetryViewModel::statusText() const
 {
     if (!deviceEnabled()) {
@@ -123,12 +135,16 @@ QString TelemetryViewModel::statusText() const
     }
 
     switch (m_monitoringService->status()) {
-    case DeviceStatus::Offline:
+    case DeviceStatus::Disconnected:
         return QStringLiteral("Disconnected");
     case DeviceStatus::Connecting:
         return QStringLiteral("Connecting");
     case DeviceStatus::Online:
         return QStringLiteral("Online");
+    case DeviceStatus::Stale:
+        return QStringLiteral("Stale");
+    case DeviceStatus::Reconnecting:
+        return QStringLiteral("Reconnecting");
     case DeviceStatus::Error:
         return QStringLiteral("Error");
     }

@@ -54,6 +54,10 @@ class TelemetryViewModel final : public QObject {
 
     /** @brief Indicates whether the device transport is online. */
     Q_PROPERTY(bool online READ online NOTIFY statusChanged)
+    /** @brief Whether Stop is available, even while data is missing. */
+    Q_PROPERTY(bool monitoringActive READ monitoringActive NOTIFY connectionChanged)
+    /** @brief Whether the MQTT broker accepted the connection. */
+    Q_PROPERTY(bool brokerConnected READ brokerConnected NOTIFY connectionChanged)
 
     /** @brief Human-readable transport connection state. */
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusChanged)
@@ -115,6 +119,10 @@ public:
 
     /** @return `true` when the monitored device is online. */
     [[nodiscard]] bool online() const noexcept;
+    /** @brief Returns the requested monitoring state. */
+    [[nodiscard]] bool monitoringActive() const noexcept;
+    /** @brief Returns broker availability independent of telemetry. */
+    [[nodiscard]] bool brokerConnected() const noexcept;
 
     /** @return A human-readable representation of the transport state. */
     [[nodiscard]] QString statusText() const;
@@ -166,6 +174,8 @@ signals:
 
     /** @brief Notifies QML that the device connection state changed. */
     void statusChanged();
+    /** @brief Broker state or monitoring intent changed. */
+    void connectionChanged();
 
     /** @brief Notifies QML that the alarm threshold changed. */
     void thresholdChanged();

@@ -4,7 +4,7 @@ import QtQuick.Layouts
 Rectangle {
     id: controls
 
-    required property bool online
+    required property bool monitoringActive
     required property real threshold
     required property bool ruleEnabled
 
@@ -50,12 +50,12 @@ Rectangle {
 
         AppButton {
             objectName: "monitoringButton"
-            tone: controls.online ? AppButton.Stop : AppButton.Primary
-            icon.source: controls.online ? "icons/stop.svg" : "icons/play.svg"
+            tone: controls.monitoringActive ? AppButton.Stop : AppButton.Primary
+            icon.source: controls.monitoringActive ? "icons/stop.svg" : "icons/play.svg"
             Layout.fillWidth: true
-            text: controls.online ? "Stop monitoring" : "Start monitoring"
+            text: controls.monitoringActive ? "Stop monitoring" : "Start monitoring"
             onClicked: {
-                if (controls.online)
+                if (controls.monitoringActive)
                     controls.stopRequested()
                 else
                     controls.startRequested()

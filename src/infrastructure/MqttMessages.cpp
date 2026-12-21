@@ -67,7 +67,7 @@ std::optional<DeviceStatus> MqttMessages::status(const QByteArray &payload) cons
         return DeviceStatus::Online;
     }
     if (state == "offline") {
-        return DeviceStatus::Offline;
+        return DeviceStatus::Disconnected;
     }
     return std::nullopt;
 }

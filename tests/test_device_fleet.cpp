@@ -182,6 +182,14 @@ void TestDeviceFleet::appliesStoredConfigurationAndRejectsFailedEdits()
     QCOMPARE(stored->threshold, 110);
     devices[1]->setAlarmThreshold(70);
     QCOMPARE(devices[1]->alarmThreshold(), 70);
+    QVERIFY(devices[1]->monitoringActive());
+    QVERIFY(!devices[0]->monitoringActive());
+    fleet.stop();
+    fleet.stop();
+    for (const auto *device : devices) {
+        QVERIFY(!device->monitoringActive());
+        QVERIFY(!device->online());
+    }
 }
 
 void TestDeviceFleet::updatesOnlyAffectedRowsAndRoles()

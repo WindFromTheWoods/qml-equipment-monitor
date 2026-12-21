@@ -42,6 +42,9 @@ public:
     virtual void stop() = 0;
 
 signals:
+    /** @brief Reports broker session changes independently of device telemetry. */
+    void brokerStatusChanged(equipment::BrokerStatus status);
+
     /**
      * @brief Publishes a normalized telemetry measurement.
      * @param sample Measurement received from the device.

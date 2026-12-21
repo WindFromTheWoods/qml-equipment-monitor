@@ -44,7 +44,7 @@ public:
     /** @brief Marks the fake transport offline. */
     void stop() override
     {
-        emit statusChanged(DeviceStatus::Offline);
+        emit statusChanged(DeviceStatus::Disconnected);
     }
 
     /**
@@ -192,7 +192,7 @@ void TestSqlitePersistence::tracksLiveReceiptsForEnabledDevicesOnly()
     MonitoringService service(&transport, &writer, &telemetry, &alarms, config, temperatureRule());
     QVERIFY(service.device().config.enabled);
     QCOMPARE(service.device().config.transportType, TransportType::Simulator);
-    QCOMPARE(service.device().state.status, DeviceStatus::Offline);
+    QCOMPARE(service.device().state.status, DeviceStatus::Disconnected);
     service.start();
     QCOMPARE(service.device().state.status, DeviceStatus::Online);
     const auto oldTime = QDateTime::currentDateTimeUtc().addDays(-1);
@@ -208,7 +208,7 @@ void TestSqlitePersistence::tracksLiveReceiptsForEnabledDevicesOnly()
     QCOMPARE(seen.timeSpec(), Qt::UTC);
     QVERIFY(seen >= before && seen <= QDateTime::currentDateTimeUtc());
     service.stop();
-    QCOMPARE(service.device().state.status, DeviceStatus::Offline);
+    QCOMPARE(service.device().state.status, DeviceStatus::Disconnected);
     QCOMPARE(service.device().state.lastSeen, seen);
     QCOMPARE(service.device().config.description, config.description);
 

@@ -29,6 +29,8 @@ public:
     void restoreHistory();
     /** @brief Starts telemetry collection for all enabled sessions. */
     void start();
+    /** @brief Cancels all active transports before storage shuts down. */
+    void stop();
 
 private:
     /** @brief Borrowed catalog used for removals after configuration has loaded. */

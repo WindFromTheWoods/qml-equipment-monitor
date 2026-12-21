@@ -45,6 +45,12 @@ MonitoringService::MonitoringService(
         &IDeviceTransport::statusChanged,
         this,
         &MonitoringService::onDeviceStatusChanged);
+    connect(m_transport, &IDeviceTransport::brokerStatusChanged, this, [this](BrokerStatus state) {
+        if (m_device.state.broker != state) {
+            m_device.state.broker = state;
+            emit connectionChanged();
+        }
+    });
     connect(
         m_telemetryWriter,
         &ITelemetryWriter::persistenceError,
@@ -135,14 +141,20 @@ bool MonitoringService::restoreHistory(qsizetype maximumSamples)
 
 void MonitoringService::start()
 {
-    if (m_device.config.enabled) {
+    if (m_device.config.enabled && !m_device.state.monitoringActive) {
+        m_device.state.monitoringActive = true;
         m_transport->start();
+        emit connectionChanged();
     }
 }
 
 void MonitoringService::stop()
 {
-    m_transport->stop();
+    if (m_device.state.monitoringActive) {
+        m_device.state.monitoringActive = false;
+        m_transport->stop();
+        emit connectionChanged();
+    }
 }
 
 bool MonitoringService::setAlarmRule(const AlarmRule &alarmRule)

@@ -6,6 +6,7 @@
 #include <QTest>
 
 #ifdef EQUIPMENT_WITH_MQTT
+#include <QElapsedTimer>
 #include <QProcess>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -24,6 +25,45 @@ class TestTransportFactory final : public QObject {
             + "\",\"timestamp\":\"2026-12-20T15:30:00+01:00\",\"sequence\":1245,"
               "\"metrics\":{\"temperature\":76.4,\"humidity\":34.2,\"voltage\":12.1,\"unused\":7}}";
     }
+
+#ifdef EQUIPMENT_WITH_MQTT
+    /** @brief Accepts CONNECT and verifies both device-specific SUBSCRIBE packets. */
+    static void handshake(QTcpServer &broker, QTcpSocket *&peer, QUuid id, bool accepted)
+    {
+        QTRY_VERIFY(broker.hasPendingConnections());
+        peer = broker.nextPendingConnection();
+        QTRY_VERIFY(peer->bytesAvailable() >= 2);
+        const int length = static_cast<quint8>(peer->peek(2)[1]);
+        QTRY_COMPARE(peer->bytesAvailable(), 2 + length);
+        QVERIFY(peer->readAll().startsWith(char(0x10)));
+        peer->write(QByteArray::fromHex("20020000")); // CONNACK
+        const auto root = "equipment/v1/devices/" + id.toByteArray(QUuid::WithoutBraces);
+        const QByteArray telemetry = root + "/telemetry";
+        const QByteArray status = root + "/status";
+        for (const auto &topic : {telemetry, status}) {
+            QTRY_VERIFY(peer->bytesAvailable() >= 7 + topic.size());
+            const auto request = peer->read(7 + topic.size());
+            QCOMPARE(request.at(0), char(0x82));
+            QCOMPARE(request.mid(6), topic + char(1));
+            const bool deny = !accepted && topic == status;
+            peer->write(QByteArray::fromHex("9003") + request.mid(2, 2) + char(deny ? 0x80 : 1));
+        }
+    }
+
+    /** @brief Sends one MQTT 3.1.1 PUBLISH packet to the client. */
+    static void publish(QTcpSocket *peer, const QByteArray &topic, const QByteArray &payload,
+                        bool retained = false)
+    {
+        const auto body = QByteArray(1, '\0') + char(topic.size()) + topic + payload;
+        QByteArray packet(1, char(retained ? 0x31 : 0x30));
+        auto remaining = body.size();
+        do {
+            packet.append(char((remaining % 128) | (remaining >= 128 ? 128 : 0)));
+            remaining /= 128;
+        } while (remaining);
+        peer->write(packet + body);
+    }
+#endif
 
 private slots:
     /** @brief Rejects invalid frames atomically without consuming their sequence. */
@@ -89,17 +129,50 @@ private slots:
         QVERIFY(source);
         QSignalSpy states(source.get(), &IDeviceTransport::statusChanged);
         QSignalSpy samples(source.get(), &IDeviceTransport::telemetryReceived);
+        QSignalSpy sessions(source.get(), &IDeviceTransport::brokerStatusChanged);
         source->start();
-        QTRY_COMPARE(states.last().first().value<DeviceStatus>(), DeviceStatus::Online);
+        QTRY_VERIFY(!sessions.isEmpty() && sessions.last().first().value<BrokerStatus>() == BrokerStatus::Subscribed);
+        QVERIFY(states.last().first().value<DeviceStatus>() != DeviceStatus::Online);
         QProcess publisher;
         publisher.start("docker", {"compose", "run", "--rm", "--no-deps", "-e",
                                    "DEVICE_ID=" + id.toString(QUuid::WithoutBraces), "publish"});
         QVERIFY(publisher.waitForFinished(30000));
         QVERIFY2(publisher.exitCode() == 0, publisher.readAllStandardError().constData());
         QTRY_COMPARE(samples.size(), 3);
+        QCOMPARE(states.last().first().value<DeviceStatus>(), DeviceStatus::Online);
         QCOMPARE(samples.first().first().value<TelemetrySample>().deviceId, id);
         QCOMPARE(samples.first().first().value<TelemetrySample>().value, 76.4);
         source->stop();
+    }
+
+    /** @brief Stop during setup and destruction after subscription both release the socket. */
+    void cancelsMqttSession()
+    {
+        QTcpServer broker;
+        QVERIFY(broker.listen(QHostAddress::LocalHost));
+        qputenv("EQUIPMENT_MQTT_HOST", "127.0.0.1");
+        qputenv("EQUIPMENT_MQTT_PORT", QByteArray::number(broker.serverPort()));
+        const DeviceConfig config{.id = QUuid::createUuid(), .transportType = TransportType::MQTT};
+        auto source = TransportFactory::create(config);
+        QVERIFY(source);
+        QSignalSpy sessions(source.get(), &IDeviceTransport::brokerStatusChanged);
+        QSignalSpy states(source.get(), &IDeviceTransport::statusChanged);
+        source->start();
+        QTRY_VERIFY(broker.hasPendingConnections());
+        auto *peer = broker.nextPendingConnection();
+        QTRY_VERIFY(peer->bytesAvailable() > 0);
+        source->stop();
+        QTRY_COMPARE(peer->state(), QAbstractSocket::UnconnectedState);
+        QCOMPARE(states.last().first().value<DeviceStatus>(), DeviceStatus::Disconnected);
+
+        source->start();
+        handshake(broker, peer, config.id, true);
+        QVERIFY(!QTest::currentTestFailed());
+        QTRY_VERIFY(!sessions.isEmpty() && sessions.last().first().value<BrokerStatus>() == BrokerStatus::Subscribed);
+        source.reset();
+        QTRY_COMPARE(peer->state(), QAbstractSocket::UnconnectedState);
+        QCOMPARE(sessions.last().first().value<BrokerStatus>(), BrokerStatus::Disconnected);
+        QVERIFY(peer->readAll().endsWith(QByteArray::fromHex("e000")));
     }
 
     /** @brief Provides successful and rejected subscriptions. */
@@ -118,69 +191,94 @@ private slots:
         QVERIFY(broker.listen(QHostAddress::LocalHost));
         qputenv("EQUIPMENT_MQTT_HOST", "127.0.0.1");
         qputenv("EQUIPMENT_MQTT_PORT", QByteArray::number(broker.serverPort()));
+        qputenv("EQUIPMENT_TELEMETRY_TIMEOUT_MS", "500");
         const DeviceConfig config{.id = QUuid::createUuid(), .transportType = TransportType::MQTT};
         auto source = TransportFactory::create(config);
         QVERIFY(source);
         QSignalSpy states(source.get(), &IDeviceTransport::statusChanged);
+        QSignalSpy sessions(source.get(), &IDeviceTransport::brokerStatusChanged);
         QSignalSpy samples(source.get(), &IDeviceTransport::telemetryReceived);
+        const auto state = [&] { return states.last().first().value<DeviceStatus>(); };
+        const auto session = [&] { return sessions.last().first().value<BrokerStatus>(); };
         source->start();
         source->start();
         QCOMPARE(states.size(), 1);
-        QCOMPARE(states.last().first().value<DeviceStatus>(), DeviceStatus::Connecting);
-
-        QTRY_VERIFY(broker.hasPendingConnections());
-        auto *peer = broker.nextPendingConnection();
-        QTRY_VERIFY(peer->bytesAvailable() >= 2);
-        const int length = static_cast<quint8>(peer->peek(2)[1]);
-        QTRY_COMPARE(peer->bytesAvailable(), 2 + length);
-        QVERIFY(peer->readAll().startsWith(char(0x10)));
-        peer->write(QByteArray::fromHex("20020000")); // CONNACK
+        QCOMPARE(state(), DeviceStatus::Connecting);
+        QTcpSocket *peer = nullptr;
+        handshake(broker, peer, config.id, accepted);
+        QVERIFY(!QTest::currentTestFailed());
+        if (!accepted) {
+            QTRY_COMPARE(state(), DeviceStatus::Error);
+            QCOMPARE(session(), BrokerStatus::Disconnected);
+            source->stop();
+            QCOMPARE(state(), DeviceStatus::Disconnected);
+            QTest::qWait(1300);
+            QVERIFY(!broker.hasPendingConnections());
+            QCOMPARE(state(), DeviceStatus::Disconnected);
+            return;
+        }
+        QTRY_VERIFY(!sessions.isEmpty() && session() == BrokerStatus::Subscribed);
+        QCOMPARE(state(), DeviceStatus::Disconnected);
         const auto root = "equipment/v1/devices/" + config.id.toByteArray(QUuid::WithoutBraces);
-        const QByteArray telemetry = root + "/telemetry";
-        const QByteArray status = root + "/status";
-        for (const auto &topic : {telemetry, status}) {
-            QTRY_VERIFY(peer->bytesAvailable() >= 7 + topic.size());
-            const auto request = peer->read(7 + topic.size());
-            QCOMPARE(request.at(0), char(0x82));
-            QCOMPARE(request.mid(6), topic + char(1));
-            QCOMPARE(states.size(), 1);
-            const bool deny = !accepted && topic == status;
-            peer->write(QByteArray::fromHex("9003") + request.mid(2, 2) + char(deny ? 0x80 : 1));
-        }
-        QTRY_COMPARE(states.last().first().value<DeviceStatus>(),
-                     accepted ? DeviceStatus::Online : DeviceStatus::Error);
-        if (accepted) {
-            const auto publish = [peer](const QByteArray &topic, const QByteArray &payload) {
-                const auto body = QByteArray(1, '\0') + char(topic.size()) + topic + payload;
-                QByteArray packet(1, char(0x30));
-                auto remaining = body.size();
-                do {
-                    packet.append(char((remaining % 128) | (remaining >= 128 ? 128 : 0)));
-                    remaining /= 128;
-                } while (remaining);
-                peer->write(packet + body);
-            };
-            publish(telemetry, "malformed");
-            publish(root + "/other", frame(config.id));
-            publish(telemetry, frame(QUuid::createUuid()));
-            publish(telemetry, frame(config.id));
-            publish(telemetry, frame(config.id));
-            const auto offline = "{\"device_id\":\"" + config.id.toByteArray(QUuid::WithoutBraces)
-                + "\",\"status\":\"offline\"}";
-            publish(status, offline);
-            QTRY_COMPARE(states.last().first().value<DeviceStatus>(), DeviceStatus::Offline);
-            QCOMPARE(samples.size(), 3);
-            const auto sample = samples.first().first().value<TelemetrySample>();
-            QCOMPARE(sample.deviceId, config.id);
-            QCOMPARE(sample.value, 76.4);
-            QCOMPARE(sample.metricKey, QStringLiteral("temperature"));
-            publish(status, QByteArray(offline).replace("offline", "online"));
-            QTRY_COMPARE(states.last().first().value<DeviceStatus>(), DeviceStatus::Online);
-        }
+        const auto telemetry = root + "/telemetry";
+        const auto status = root + "/status";
+        const auto offline = "{\"device_id\":\"" + config.id.toByteArray(QUuid::WithoutBraces)
+            + "\",\"status\":\"offline\"}";
+        const auto online = QByteArray(offline).replace("offline", "online");
+        publish(peer, status, online, true);
+        publish(peer, telemetry, frame(config.id), true);
+        publish(peer, telemetry, "malformed");
+        publish(peer, root + "/other", frame(config.id));
+        publish(peer, telemetry, frame(QUuid::createUuid()));
+        QTRY_COMPARE(state(), DeviceStatus::Stale);
+        QCOMPARE(session(), BrokerStatus::Subscribed);
+        QVERIFY(samples.isEmpty());
+        publish(peer, telemetry, frame(config.id));
+        QTRY_COMPARE(state(), DeviceStatus::Online);
+        QCOMPARE(samples.size(), 3);
+        QCOMPARE(samples.first().first().value<TelemetrySample>().deviceId, config.id);
+        QCOMPARE(samples.first().first().value<TelemetrySample>().value, 76.4);
+        publish(peer, telemetry, frame(config.id));
+        publish(peer, status, online);
+        QTRY_COMPARE(state(), DeviceStatus::Stale);
+        QCOMPARE(samples.size(), 3);
+        publish(peer, telemetry, frame(config.id).replace("1245", "1246"));
+        QTRY_COMPARE(state(), DeviceStatus::Online);
+        publish(peer, status, offline);
+        QTRY_COMPARE(state(), DeviceStatus::Disconnected);
+        QCOMPARE(session(), BrokerStatus::Subscribed);
+        publish(peer, status, online);
+        QTRY_COMPARE(state(), DeviceStatus::Stale);
+
+        // A dropped broker session retries after 1 s. A failed handshake doubles that delay.
+        QElapsedTimer elapsed;
+        elapsed.start();
+        peer->abort();
+        QTRY_COMPARE(state(), DeviceStatus::Reconnecting);
+        QCOMPARE(session(), BrokerStatus::Disconnected);
+        QTRY_VERIFY(broker.hasPendingConnections());
+        QVERIFY(elapsed.elapsed() >= 950);
+        peer = broker.nextPendingConnection();
+        QTRY_VERIFY(peer->bytesAvailable() > 0);
+        elapsed.restart();
+        peer->abort();
+        QTRY_COMPARE(state(), DeviceStatus::Error);
+        QTRY_VERIFY(broker.hasPendingConnections());
+        QVERIFY(elapsed.elapsed() >= 1950);
+        handshake(broker, peer, config.id, true);
+        QVERIFY(!QTest::currentTestFailed());
+        QTRY_COMPARE(session(), BrokerStatus::Subscribed);
+        QCOMPARE(state(), DeviceStatus::Disconnected);
+        publish(peer, telemetry, frame(config.id).replace("1245", "1247"));
+        QTRY_COMPARE(state(), DeviceStatus::Online);
+        QCOMPARE(samples.size(), 9);
+        peer->abort();
+        QTRY_COMPARE(state(), DeviceStatus::Reconnecting);
         source->stop();
         source->stop();
-        QCOMPARE(states.size(), accepted ? 5 : 3);
-        QCOMPARE(states.last().first().value<DeviceStatus>(), DeviceStatus::Offline);
+        QTest::qWait(1300);
+        QCOMPARE(state(), DeviceStatus::Disconnected);
+        QVERIFY(!broker.hasPendingConnections());
     }
 #endif
 };

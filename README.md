@@ -122,7 +122,7 @@ the static asynchronous client. Shared builds also require the Paho runtime.
    ON CONFLICT(id) DO NOTHING;
    ```
 
-3. Start the MQTT build, select **MQTT demo** and wait for Online. Run
+3. Start the MQTT build, select **MQTT demo** and wait for **Broker connected**. Run
    `docker compose run --rm publish` from the repository root. Expect 76.4 °C
    on the chart and three rows in SQLite. The demo uses Unix seconds as the
    sequence, so wait at least one second between publishes.
@@ -148,10 +148,30 @@ Each enabled device subscribes at QoS 1 to two exact topics under
   ```
 
 - `status` carries `{"device_id":"25bbd3a6-17a0-4c65-9709-635ea0541df8","status":"offline"}`
-  or the same object with `"online"`. A retained status overrides the default
-  Online state after both subscriptions succeed. Offline devices remain
-  subscribed so availability can recover. Connection loss, rejection or a
-  10-second setup timeout reports Error. Use Start to retry.
+  or the same object with `"online"`. An offline event marks the device
+  Disconnected while leaving the subscriptions active. An online event alone
+  never establishes telemetry freshness.
+
+#### Connection lifecycle
+
+The broker session progresses from Disconnected to Connected (CONNACK) and
+Subscribed (both SUBACKs). Device state is tracked independently.
+
+- **Connecting** starts the initial connection. After subscription the device
+  remains **Disconnected** until a valid live measurement arrives.
+- **Online** requires fresh telemetry. Malformed, duplicate, retained and
+  out-of-order telemetry cannot establish Online or extend the deadline.
+- **Stale** means no valid measurement arrived within 10 seconds of subscription
+  or the last valid frame. Set `EQUIPMENT_TELEMETRY_TIMEOUT_MS` to a positive
+  millisecond interval to override it. The next valid frame restores Online
+  without reconnecting. Explicitly offline devices remain Disconnected until
+  a new measurement or an online event resumes the wait for telemetry.
+- **Reconnecting** indicates a lost session or a retry in progress. Failed
+  attempts and the 10-second setup timeout report **Error**. Automatic retries
+  wait 1, 2, 4, 8, 16 and then 30 seconds, resetting after both subscriptions
+  succeed. Invalid local settings require correction and a restart.
+- **Stop monitoring** cancels timers and pending work in every state. Exiting
+  stops all transports before the SQLite writer drains its queue.
 
 Timestamps require seconds, an explicit UTC offset or Z and optionally 1–3
 fractional digits. The monitor stores UTC. Sequence numbers must be nonnegative

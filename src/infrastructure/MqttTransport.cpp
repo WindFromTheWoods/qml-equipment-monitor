@@ -1,6 +1,7 @@
 #include "infrastructure/MqttTransport.h"
 
 #include <MQTTAsync.h>
+#include <algorithm>
 
 namespace equipment {
 
@@ -31,7 +32,7 @@ struct MqttTransport::Connection {
     /** @brief Common failure path for connection and subscription errors. */
     static void failed(void *context, MQTTAsync_failureData *)
     {
-        static_cast<Connection *>(context)->post([](auto &t) { t.finish(DeviceStatus::Error); });
+        static_cast<Connection *>(context)->post([](auto &t) { t.retry(); });
     }
 
     /** @brief Copies bounded data before releasing the Paho buffers. */
@@ -40,7 +41,12 @@ struct MqttTransport::Connection {
         if (message->payloadlen > 0 && message->payloadlen <= 65536 && length >= 0) {
             const QByteArray name(topic, length ? length : -1);
             const QByteArray data(static_cast<const char *>(message->payload), message->payloadlen);
-            static_cast<Connection *>(context)->post([name, data](auto &t) { t.receive(name, data); });
+            const bool retained = message->retained;
+            static_cast<Connection *>(context)->post([name, data, retained](auto &t) {
+                if (!retained || name == t.m_messages.statusTopic) {
+                    t.receive(name, data);
+                }
+            });
         }
         MQTTAsync_freeMessage(&message);
         MQTTAsync_free(topic);
@@ -51,21 +57,45 @@ struct MqttTransport::Connection {
 MqttTransport::MqttTransport(QUuid deviceId)
     : m_messages(deviceId)
 {
-    m_timeout.setSingleShot(true);
-    connect(&m_timeout, &QTimer::timeout, this, [this] { finish(DeviceStatus::Error); });
+    for (auto *timer : {&m_setup, &m_watchdog, &m_retry}) {
+        timer->setSingleShot(true);
+        timer->setTimerType(Qt::PreciseTimer);
+    }
+    const int timeout = qEnvironmentVariableIntValue("EQUIPMENT_TELEMETRY_TIMEOUT_MS");
+    m_watchdog.setInterval(timeout > 0 ? timeout : 10000);
+    connect(&m_setup, &QTimer::timeout, this, &MqttTransport::retry);
+    connect(&m_watchdog, &QTimer::timeout, this, [this] { setStatus(DeviceStatus::Stale); });
+    connect(&m_retry, &QTimer::timeout, this, [this] {
+        setStatus(DeviceStatus::Reconnecting);
+        connectBroker();
+    });
 }
 
-MqttTransport::~MqttTransport() = default;
+MqttTransport::~MqttTransport()
+{
+    stop();
+}
 
 void MqttTransport::start()
 {
-    if (m_client) {
+    if (m_running) {
+        return;
+    }
+    m_running = true;
+    m_delayMs = 1000;
+    setStatus(DeviceStatus::Connecting);
+    connectBroker();
+}
+
+void MqttTransport::connectBroker()
+{
+    if (!m_running || m_client) {
         return;
     }
     const auto host = qEnvironmentVariable("EQUIPMENT_MQTT_HOST", QStringLiteral("127.0.0.1"));
     const auto port = qEnvironmentVariable("EQUIPMENT_MQTT_PORT", QStringLiteral("1883")).toUShort();
     if (host.trimmed().isEmpty() || !port) {
-        finish(DeviceStatus::Error);
+        setStatus(DeviceStatus::Error);
         return;
     }
     const auto uri = QStringLiteral("tcp://%1:%2").arg(host).arg(port).toUtf8();
@@ -77,63 +107,106 @@ void MqttTransport::start()
                          MQTTCLIENT_PERSISTENCE_NONE, nullptr) != MQTTASYNC_SUCCESS
         || MQTTAsync_setCallbacks(client.handle, &client, lost, Connection::arrived, nullptr)
                != MQTTASYNC_SUCCESS) {
-        finish(DeviceStatus::Error);
+        retry();
         return;
     }
 
     MQTTAsync_connectOptions options = MQTTAsync_connectOptions_initializer;
     options.MQTTVersion = MQTTVERSION_3_1_1;
     options.connectTimeout = 10;
+    options.keepAliveInterval = 10;
     options.context = &client;
     options.onFailure = Connection::failed;
     options.onSuccess = [](void *ctx, MQTTAsync_successData *) {
         static_cast<Connection *>(ctx)->post([](auto &t) { t.subscribe(); });
     };
     if (MQTTAsync_connect(client.handle, &options) != MQTTASYNC_SUCCESS) {
-        finish(DeviceStatus::Error);
+        retry();
         return;
     }
     m_pending = 2;
-    m_timeout.start(10000);
-    setStatus(DeviceStatus::Connecting);
+    m_setup.start(10000);
 }
 
 void MqttTransport::subscribe()
 {
+    setBrokerStatus(BrokerStatus::Connected);
+    if (!m_client) {
+        return;
+    }
     MQTTAsync_responseOptions options = MQTTAsync_responseOptions_initializer;
     options.context = m_client.get();
     options.onFailure = Connection::failed;
     options.onSuccess = [](void *ctx, MQTTAsync_successData *) {
-        static_cast<Connection *>(ctx)->post([](auto &t) {
-            if (--t.m_pending == 0) {
-                t.m_timeout.stop();
-                t.setStatus(t.m_availability);
-            }
-        });
+        static_cast<Connection *>(ctx)->post([](auto &t) { t.subscribed(); });
     };
     for (const auto *topic : {&m_messages.telemetryTopic, &m_messages.statusTopic}) {
         if (MQTTAsync_subscribe(m_client->handle, topic->constData(), 1, &options)
             != MQTTASYNC_SUCCESS) {
-            finish(DeviceStatus::Error);
+            retry();
             return;
         }
+    }
+}
+
+void MqttTransport::subscribed()
+{
+    if (--m_pending != 0) {
+        return;
+    }
+    m_setup.stop();
+    m_delayMs = 1000;
+    if (!m_offline) {
+        m_watchdog.start();
+    }
+    setStatus(DeviceStatus::Disconnected);
+    if (m_running) {
+        setBrokerStatus(BrokerStatus::Subscribed);
     }
 }
 
 void MqttTransport::receive(const QByteArray &topic, const QByteArray &payload)
 {
     if (topic == m_messages.statusTopic) {
-        if (const auto status = m_messages.status(payload)) {
-            m_availability = *status;
+        const auto status = m_messages.status(payload);
+        if (status == DeviceStatus::Disconnected) {
+            m_offline = true;
+            m_watchdog.stop();
             if (!m_pending) {
-                setStatus(*status);
+                setStatus(DeviceStatus::Disconnected);
+            }
+        } else if (status == DeviceStatus::Online && m_offline) {
+            m_offline = false;
+            if (!m_pending) {
+                m_watchdog.start();
             }
         }
-    } else if (topic == m_messages.telemetryTopic) {
-        const auto samples = m_messages.telemetry(payload);
-        for (const auto &sample : samples) {
-            emit telemetryReceived(sample);
+        return;
+    }
+    if (topic != m_messages.telemetryTopic || m_broker != BrokerStatus::Subscribed) {
+        return;
+    }
+    const auto samples = m_messages.telemetry(payload);
+    if (samples.isEmpty()) {
+        return;
+    }
+    const auto generation = m_generation;
+    m_offline = false;
+    m_watchdog.start();
+    setStatus(DeviceStatus::Online);
+    for (const auto &sample : samples) {
+        if (!m_running || generation != m_generation) {
+            break;
         }
+        emit telemetryReceived(sample);
+    }
+}
+
+void MqttTransport::setBrokerStatus(BrokerStatus status)
+{
+    if (m_broker != status) {
+        m_broker = status;
+        emit brokerStatusChanged(status);
     }
 }
 
@@ -147,15 +220,32 @@ void MqttTransport::setStatus(DeviceStatus status)
 
 void MqttTransport::stop()
 {
-    finish(DeviceStatus::Offline);
+    m_running = false;
+    m_retry.stop();
+    closeBroker();
+    setStatus(DeviceStatus::Disconnected);
 }
 
-void MqttTransport::finish(DeviceStatus status)
+void MqttTransport::closeBroker()
 {
-    m_timeout.stop();
-    m_availability = DeviceStatus::Online;
+    m_setup.stop();
+    m_watchdog.stop();
+    m_offline = false;
+    ++m_generation;
     m_client.reset();
-    setStatus(status);
+    setBrokerStatus(BrokerStatus::Disconnected);
+}
+
+void MqttTransport::retry()
+{
+    const bool lostSession = m_broker == BrokerStatus::Subscribed;
+    closeBroker();
+    if (!m_running) {
+        return;
+    }
+    m_retry.start(m_delayMs);
+    m_delayMs = std::min(30000, 2 * m_delayMs);
+    setStatus(lostSession ? DeviceStatus::Reconnecting : DeviceStatus::Error);
 }
 
 } // namespace equipment

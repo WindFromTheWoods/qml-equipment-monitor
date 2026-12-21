@@ -167,6 +167,9 @@ int main(int argc, char *argv[])
             }
         });
     }
+    QObject::connect(&application, &QCoreApplication::aboutToQuit, &deviceModel, [&fleet] {
+        fleet.stop();
+    });
     fleet.start();
 
     return application.exec();

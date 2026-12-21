@@ -92,7 +92,17 @@ bool DeviceFleet::removeDevice(const QUuid &id, QString &error)
     return true;
 }
 
-DeviceFleet::~DeviceFleet() = default;
+DeviceFleet::~DeviceFleet()
+{
+    stop();
+}
+
+void DeviceFleet::stop()
+{
+    for (const auto &session : m_sessions) {
+        session->service.stop();
+    }
+}
 
 QList<TelemetryViewModel *> DeviceFleet::devices() const
 {

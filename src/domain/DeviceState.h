@@ -14,19 +14,31 @@ namespace equipment {
  * @brief Describes the current connection state of a monitored device.
  */
 enum class DeviceStatus {
-    Offline,   ///< The device is not connected.
+    Disconnected, ///< No active device connection or no data yet.
     Connecting, ///< A connection attempt is in progress.
-    Online,    ///< The device is connected and can provide telemetry.
-    Error      ///< The transport encountered an unrecoverable error.
+    Online, ///< Fresh telemetry is arriving.
+    Stale, ///< No fresh telemetry within the configured interval.
+    Reconnecting, ///< Restoring a lost connection.
+    Error ///< Connection or subscription failed.
+};
+
+/** @brief Broker session state independent of physical device availability. */
+enum class BrokerStatus {
+    Disconnected, ///< No broker session.
+    Connected, ///< Broker accepted the connection.
+    Subscribed ///< Both device subscriptions were acknowledged.
 };
 
 /** @brief Tracks transient connection information independently of stored settings. */
 struct DeviceState {
     /** @brief Latest connection state reported by the transport. */
-    DeviceStatus status{DeviceStatus::Offline};
+    DeviceStatus status{DeviceStatus::Disconnected};
+    BrokerStatus broker{BrokerStatus::Disconnected}; ///< MQTT session, if applicable.
+    bool monitoringActive{false}; ///< User intent, including retries and silent devices.
     QDateTime lastSeen; ///< UTC receipt time, invalid until the first live sample.
 };
 
 } // namespace equipment
 
 Q_DECLARE_METATYPE(equipment::DeviceStatus)
+Q_DECLARE_METATYPE(equipment::BrokerStatus)
