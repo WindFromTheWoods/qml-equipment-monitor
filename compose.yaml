@@ -26,4 +26,4 @@ services:
         mosquitto_pub -h mosquitto -q 1 -r -t "$$topic/status" \
           -m "{\"device_id\":\"$$DEVICE_ID\",\"status\":\"online\"}"
         mosquitto_pub -h mosquitto -q 1 -t "$$topic/telemetry" \
-          -m "{\"device_id\":\"$$DEVICE_ID\",\"timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"sequence\":$$(date +%s),\"metrics\":{\"temperature\":76.4,\"humidity\":34.2,\"voltage\":12.1}}"
+          -m "{\"device_id\":\"$$DEVICE_ID\",\"timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"sequence\":$$(date +%s)000000,\"metrics\":{\"temperature\":76.4,\"humidity\":34.2,\"voltage\":12.1}}"

@@ -133,6 +133,15 @@ Include [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) with MQTT binaries
 and retain the upstream notices for the version distributed. The build prefers
 the static asynchronous client. Shared builds also require the Paho runtime.
 
+#### External MQTT simulator
+
+Run the independent Python simulator in `tools/mqtt-simulator/` to
+exercise normal telemetry, overheating, spikes, outages, invalid frames and
+high-rate input. With Docker Compose, start the broker and publisher from
+the repository root using `docker compose -f tools/docker-compose.yml up --build`.
+Use the MQTT demo UUID below in the dashboard. See `tools/mqtt-simulator/README.md`
+for scenario commands and how to use an existing broker without Qt or Docker.
+
 #### Local broker and demo
 
 1. Run `docker compose up -d --wait mosquitto`. Anonymous, unencrypted TCP is
@@ -144,8 +153,9 @@ the static asynchronous client. Shared builds also require the Paho runtime.
    Choose **Test connection**, then **Save device** and close the editor.
 3. Wait for **Broker connected** on the dashboard. Run
    `docker compose run --rm publish` from the repository root. Expect 76.4 °C
-   on the chart and three rows in SQLite. The demo uses Unix seconds as the
-   sequence, so wait at least one second between publishes.
+   on the chart and three rows in SQLite. The demo uses Unix microseconds
+   rounded down to whole seconds. Wait at least one second between publishes
+   or after stopping the external simulator for the same device.
 4. Run `docker compose down` when finished. To exercise the broker without
    editing the catalog, run the Linux CI smoke test from the project root
    with the broker up:

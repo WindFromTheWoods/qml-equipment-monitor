@@ -145,6 +145,63 @@ private slots:
         source->stop();
     }
 
+    /** @brief Drives the real Qt receiver with each independent Python publisher mode. */
+    void externalSimulator()
+    {
+        const auto python = qEnvironmentVariable("EQUIPMENT_TEST_PYTHON");
+        if (python.isEmpty()) {
+            QSKIP("Requires a running MQTT broker and a Python interpreter with paho-mqtt");
+        }
+        const auto script = QFINDTESTDATA("../tools/mqtt-simulator/simulator.py");
+        QVERIFY(!script.isEmpty());
+        qputenv("EQUIPMENT_TELEMETRY_TIMEOUT_MS", "500");
+        const auto id = QUuid::createUuid();
+        const DeviceConfig config{.id = id, .transportType = TransportType::MQTT};
+        auto source = TransportFactory::create(config);
+        QVERIFY(source);
+        QSignalSpy sessions(source.get(), &IDeviceTransport::brokerStatusChanged);
+        QSignalSpy samples(source.get(), &IDeviceTransport::telemetryReceived);
+        QSignalSpy states(source.get(), &IDeviceTransport::statusChanged);
+        source->start();
+        QTRY_VERIFY(!sessions.isEmpty() && sessions.last().first().value<BrokerStatus>() == BrokerStatus::Subscribed);
+        for (const QString &scenario : QStringList{"normal", "overheat", "spikes", "disconnect",
+                                                   "silent", "invalid", "high-rate"}) {
+            const int count = scenario == "invalid" ? 9 : scenario == "high-rate" ? 100 : 30;
+            const int frames = scenario == "invalid" ? 2 : count;
+            QStringList args{script, "--device-id", id.toString(QUuid::WithoutBraces),
+                             "--scenario", scenario == "silent" ? "disconnect" : scenario,
+                             "--seed", "42", "--count", QString::number(count),
+                             "--rate", "100", "--disconnect-after", "15", "--offline-seconds", "1"};
+            if (scenario == "silent") {
+                args << "--silent";
+            }
+            samples.clear();
+            states.clear();
+            QProcess publisher;
+            publisher.start(python, args);
+            QVERIFY(publisher.waitForStarted());
+            QTRY_COMPARE_WITH_TIMEOUT(publisher.state(), QProcess::NotRunning, 20000);
+            QVERIFY2(publisher.exitCode() == 0, publisher.readAllStandardError().constData());
+            QTRY_COMPARE(samples.size(), frames * 3);
+            QTRY_VERIFY(!states.isEmpty() && states.last().first().value<DeviceStatus>() == DeviceStatus::Disconnected);
+            bool hot = false;
+            for (int i = 0; i < samples.size(); i += 3) {
+                const auto sample = samples.at(i).first().value<TelemetrySample>();
+                QCOMPARE(sample.deviceId, id);
+                QCOMPARE(sample.metricKey, QStringLiteral("temperature"));
+                hot |= sample.value > 80;
+            }
+            QCOMPARE(hot, scenario == "overheat" || scenario == "spikes");
+            if (scenario == "disconnect" || scenario == "silent") {
+                const auto gap = scenario == "silent" ? DeviceStatus::Stale : DeviceStatus::Disconnected;
+                QVERIFY(states.size() >= 4);
+                QCOMPARE(states.at(1).first().value<DeviceStatus>(), gap);
+                QCOMPARE(states.at(2).first().value<DeviceStatus>(), DeviceStatus::Online);
+            }
+        }
+        source->stop();
+    }
+
     /** @brief Uses the device endpoint and runtime-only credentials in MQTT CONNECT. */
     void perDeviceEndpoint()
     {
