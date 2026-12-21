@@ -85,30 +85,85 @@ On normal exit, `QSettings` saves the window size, maximized state, light or dar
 
 `DeviceState` holds the connection status and `lastSeen`, the UTC time when the service received the latest live sample of any metric. It starts unset each session and survives a stop. The dashboard's “Last update” shows the temperature sample's own timestamp, which can come from restored history.
 
-### MQTT temperature input
+### MQTT v1 telemetry
 
-CMake enables MQTT on a fresh configuration when it finds Qt MQTT. Use
-`-DEQUIPMENT_WITH_MQTT=ON` to require it or `OFF` for a simulator-only build.
-For a separate Qt MQTT build, set `Qt6Mqtt_DIR` to the directory containing
-`Qt6MqttConfig.cmake` and make the matching runtime library available.
-Without the module, the fleet skips MQTT devices with a warning.
+Enable the asynchronous Eclipse Paho C client with `-DEQUIPMENT_WITH_MQTT=ON`.
+Simulator-only builds (default) skip MQTT devices with a warning. Install
+`libpaho-mqtt-dev` on Ubuntu or build Paho C with the application's toolchain.
+For example, with Qt and the compiler on PATH in a MinGW developer shell:
 
-1. Start a local MQTT 3.1.1 broker. The default endpoint is `127.0.0.1:1883`.
-   Set `EQUIPMENT_MQTT_HOST` and `EQUIPMENT_MQTT_PORT` before launch to override it.
-   This adapter uses anonymous, unencrypted TCP on a trusted test network.
-2. Save an enabled device with `TransportType::MQTT` via the repository
-   (SQLite `devices.transport_type = 1`). Use a distinct UUID to keep its
-   history separate from simulator data. Restart the monitor.
-3. Publish a finite numeric Celsius value to `equipment/<uuid>/temperature`
-   using the lowercase UUID without braces. Example for a matching catalog entry
+```sh
+git clone --depth 1 --branch v1.3.15 https://github.com/eclipse-paho/paho.mqtt.c.git build-paho-src
+cmake -S build-paho-src -B build-paho -G Ninja -DCMAKE_BUILD_TYPE=Release -DPAHO_BUILD_STATIC=ON -DPAHO_BUILD_SHARED=OFF -DPAHO_ENABLE_TESTING=OFF
+cmake --build build-paho
+cmake --install build-paho --prefix build-paho-install
+cmake -S . -B build-v1-mqtt -G Ninja -DCMAKE_BUILD_TYPE=Release -DEQUIPMENT_WITH_MQTT=ON -Declipse-paho-mqtt-c_DIR:PATH=build-paho-install/lib/cmake/eclipse-paho-mqtt-c
+cmake --build build-v1-mqtt
+ctest --test-dir build-v1-mqtt --output-on-failure
+```
 
-   ```sh
-   mosquitto_pub -h 127.0.0.1 -t equipment/25bbd3a6-17a0-4c65-9709-635ea0541df8/temperature -m 72.5
+Project code remains MIT. Paho C is used under the
+[Eclipse Distribution License 1.0](https://www.eclipse.org/org/documents/edl-v10/).
+Include [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) with MQTT binaries
+and retain the upstream notices for the version distributed. The build prefers
+the static asynchronous client. Shared builds also require the Paho runtime.
+
+#### Local broker and demo
+
+1. Run `docker compose up -d --wait mosquitto`. Anonymous, unencrypted TCP is
+   exposed on host loopback only. The client defaults to `127.0.0.1:1883`.
+   Override `EQUIPMENT_MQTT_HOST` and `EQUIPMENT_MQTT_PORT` before launch.
+2. Launch once to create the catalog. With the monitor closed, register a
+   separate demo device in the application's SQLite database:
+
+   ```sql
+   INSERT INTO devices (id, name, type, transport_type, enabled)
+   VALUES ('25bbd3a6-17a0-4c65-9709-635ea0541df8', 'MQTT demo', 'Sensor', 1, 1)
+   ON CONFLICT(id) DO NOTHING;
    ```
 
-Online means the broker accepted the subscription. Samples use UTC receipt
-time. Invalid values are ignored. Connection loss, subscription rejection or
-a 10-second setup timeout reports Error. Use Start to retry.
+3. Start the MQTT build, select **MQTT demo** and wait for Online. Run
+   `docker compose run --rm publish` from the repository root. Expect 76.4 °C
+   on the chart and three rows in SQLite. The demo uses Unix seconds as the
+   sequence, so wait at least one second between publishes.
+4. Run `docker compose down` when finished. To exercise the broker without
+   editing the catalog, run the Linux CI smoke test from the project root
+   with the broker up:
+   `EQUIPMENT_TEST_MOSQUITTO=1 ./build-v1-mqtt/test_transport_factory mosquitto`.
+
+#### Wire contract
+
+Each enabled device subscribes at QoS 1 to two exact topics under
+`equipment/v1/devices/<lowercase-uuid>/`. The payload UUID must match the session.
+
+- `telemetry` carries a JSON object such as
+
+  ```json
+  {
+    "device_id": "25bbd3a6-17a0-4c65-9709-635ea0541df8",
+    "timestamp": "2026-12-20T14:30:00Z",
+    "sequence": 1245,
+    "metrics": {"temperature": 76.4, "humidity": 34.2, "voltage": 12.1}
+  }
+  ```
+
+- `status` carries `{"device_id":"25bbd3a6-17a0-4c65-9709-635ea0541df8","status":"offline"}`
+  or the same object with `"online"`. A retained status overrides the default
+  Online state after both subscriptions succeed. Offline devices remain
+  subscribed so availability can recover. Connection loss, rejection or a
+  10-second setup timeout reports Error. Use Start to retry.
+
+Timestamps require seconds, an explicit UTC offset or Z and optionally 1–3
+fractional digits. The monitor stores UTC. Sequence numbers must be nonnegative
+integers increasing per device. The last accepted sequence survives Stop/Start
+in memory and resets when the session is recreated. Publishers should preserve
+their counter across restarts. Duplicate and out-of-order frames are dropped.
+
+The client ignores unknown metrics, unexpected topics and payloads over 64 KiB.
+Each frame needs at least one recognized finite number. A malformed known metric
+rejects the entire frame without consuming its sequence. Temperature is in °C
+(minimum −273.15), humidity in % (0–100), and voltage in V. All three are
+stored. Only temperature feeds the chart and alarm rule.
 
 ### Asynchronous persistence
 
@@ -226,14 +281,14 @@ Open `build/docs/html/index.html`.
 - [x] Configurable retention and cleanup
 - [x] Unit and integration tests, cross-platform CI
 - [x] Multi-device monitoring with QAbstractListModel
-- [x] Optional MQTT temperature input
+- [x] Optional MQTT v1 telemetry and device status
 - [x] Persistent device configuration, per-device thresholds and dashboard preferences
 - [ ] Browse alarm history
 - [ ] Persistence metrics and performance benchmarks
 
 ## Current scope
 
-This portfolio project supports simulation and read-only MQTT temperature input. Remote device control is outside its current scope. It is not intended for safety-critical production use.
+This portfolio project supports simulation and read-only MQTT telemetry. Remote device control is outside its current scope. It is not intended for safety-critical production use.
 
 ## Author and license
 

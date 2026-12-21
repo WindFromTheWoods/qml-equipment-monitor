@@ -5,6 +5,7 @@
 
 #include "application/MonitoringService.h"
 #include "infrastructure/AsyncTelemetryWriter.h"
+#include "infrastructure/MqttMessages.h"
 #include "infrastructure/SqliteAlarmRepository.h"
 #include "infrastructure/SqliteAlarmRuleRepository.h"
 #include "infrastructure/SqliteDatabase.h"
@@ -109,6 +110,44 @@ class TestSqlitePersistence final : public QObject {
     Q_OBJECT
 
 private slots:
+    /** @brief Keeps additional MQTT metrics in storage and out of the temperature series. */
+    void storesMqttMetrics()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath(QStringLiteral("mqtt.sqlite"));
+        QString error;
+        SqliteDatabase database(path);
+        QVERIFY2(database.open(&error), qPrintable(error));
+        SqliteTelemetryRepository telemetry(&database);
+        SqliteAlarmRepository alarms(&database);
+        AsyncTelemetryWriter writer(path);
+        QVERIFY2(writer.start(&error), qPrintable(error));
+        FakeTransport transport;
+        auto config = testDevice(QUuid::createUuid());
+        config.transportType = TransportType::MQTT;
+        MonitoringService service(&transport, &writer, &telemetry, &alarms, config, temperatureRule());
+        TelemetryViewModel view(&service);
+        service.start();
+        MqttMessages decoder(config.id);
+        const auto frame = QStringLiteral(
+            "{\"device_id\":\"%1\",\"timestamp\":\"%2\",\"sequence\":0,"
+            "\"metrics\":{\"temperature\":76.4,\"humidity\":34.2,\"voltage\":12.1}}")
+            .arg(config.id.toString(QUuid::WithoutBraces), QDateTime::currentDateTimeUtc().toString(Qt::ISODate))
+            .toUtf8();
+        const auto samples = decoder.telemetry(frame);
+        QCOMPARE(samples.size(), 3);
+        for (const auto &sample : samples) {
+            transport.publish(sample);
+        }
+        QVERIFY2(writer.flush(&error), qPrintable(error));
+        for (const auto &sample : samples) {
+            QCOMPARE(telemetry.sampleCount(config.id, sample.metricKey), 1);
+        }
+        QCOMPARE(view.currentTemperature(), 76.4);
+        QCOMPARE(view.sampleCount(), 1);
+    }
+
     /** @brief Checks receipt times for matching live samples and rejects disabled sources. */
     void tracksLiveReceiptsForEnabledDevicesOnly();
 

@@ -18,10 +18,9 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS
     Sql
     Test
 )
-find_package(Qt6Mqtt 6.8 QUIET)
-option(EQUIPMENT_WITH_MQTT "Enable MQTT device sessions" ${Qt6Mqtt_FOUND})
-if(EQUIPMENT_WITH_MQTT AND NOT TARGET Qt6::Mqtt)
-    message(FATAL_ERROR "EQUIPMENT_WITH_MQTT requires the Qt MQTT module")
+option(EQUIPMENT_WITH_MQTT "Enable MQTT device sessions with Eclipse Paho C" OFF)
+if(EQUIPMENT_WITH_MQTT)
+    find_package(eclipse-paho-mqtt-c 1.3 CONFIG REQUIRED)
 endif()
 message(STATUS "MQTT device sessions: ${EQUIPMENT_WITH_MQTT}")
 find_package(Doxygen QUIET)
@@ -64,6 +63,8 @@ qt_add_library(equipment_infrastructure STATIC
     src/infrastructure/SimulatedTransport.h
     src/infrastructure/TransportFactory.cpp
     src/infrastructure/TransportFactory.h
+    src/infrastructure/MqttMessages.h
+    src/infrastructure/MqttMessages.cpp
     src/infrastructure/SqliteAlarmRepository.cpp
     src/infrastructure/SqliteAlarmRepository.h
     src/infrastructure/SqliteAlarmRuleRepository.cpp
@@ -89,7 +90,13 @@ if(EQUIPMENT_WITH_MQTT)
         src/infrastructure/MqttTransport.cpp
         src/infrastructure/MqttTransport.h
     )
-    target_link_libraries(equipment_infrastructure PRIVATE Qt6::Mqtt)
+    if(TARGET eclipse-paho-mqtt-c::paho-mqtt3a-static)
+        target_link_libraries(equipment_infrastructure PRIVATE eclipse-paho-mqtt-c::paho-mqtt3a-static)
+        target_compile_definitions(equipment_infrastructure PRIVATE PAHO_MQTT_STATIC)
+    else()
+        target_link_libraries(equipment_infrastructure PRIVATE eclipse-paho-mqtt-c::paho-mqtt3a)
+    endif()
+    configure_file(THIRD_PARTY_NOTICES.txt THIRD_PARTY_NOTICES.txt COPYONLY)
     target_compile_definitions(equipment_infrastructure PRIVATE EQUIPMENT_WITH_MQTT)
 endif()
 

@@ -61,16 +61,23 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes doxygen graphviz ninja-build
+          sudo apt-get install --yes doxygen graphviz ninja-build libpaho-mqtt-dev
 
       - name: Configure
-        run: cmake --preset ${{ matrix.preset }} -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+        run: cmake --preset ${{ matrix.preset }} -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DEQUIPMENT_WITH_MQTT=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
 
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }} --parallel 2
 
       - name: Run unit and integration tests
         run: ctest --preset ${{ matrix.preset }}
+
+      - name: Test MQTT against Mosquitto
+        if: runner.os == 'Linux'
+        run: |
+          trap 'docker compose down' EXIT
+          docker compose up -d --wait mosquitto
+          EQUIPMENT_TEST_MOSQUITTO=1 ./build/linux-gcc/test_transport_factory mosquitto
 
       - name: Run QML static analysis
         run: cmake --build --preset ${{ matrix.preset }} --target all_qmllint
