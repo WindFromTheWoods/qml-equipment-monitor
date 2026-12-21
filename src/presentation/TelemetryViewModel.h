@@ -27,15 +27,15 @@ class TelemetryViewModel final : public QObject {
     /** @brief Stable device UUID used to associate history and configuration. */
     Q_PROPERTY(QUuid deviceId READ deviceId CONSTANT)
     /** @brief Display name shown in the device selector. */
-    Q_PROPERTY(QString deviceName READ deviceName CONSTANT)
+    Q_PROPERTY(QString deviceName READ deviceName NOTIFY configurationChanged)
     /** @brief Equipment category shown in the device tooltip. */
-    Q_PROPERTY(QString deviceType READ deviceType CONSTANT)
+    Q_PROPERTY(QString deviceType READ deviceType NOTIFY configurationChanged)
     /** @brief Description supplied by the device catalog. */
-    Q_PROPERTY(QString description READ description CONSTANT)
+    Q_PROPERTY(QString description READ description NOTIFY configurationChanged)
     /** @brief Name of the configured telemetry transport. */
-    Q_PROPERTY(QString transportType READ transportType CONSTANT)
+    Q_PROPERTY(QString transportType READ transportType NOTIFY configurationChanged)
     /** @brief Indicates whether configuration allows this device to start monitoring. */
-    Q_PROPERTY(bool deviceEnabled READ deviceEnabled CONSTANT)
+    Q_PROPERTY(bool deviceEnabled READ deviceEnabled NOTIFY configurationChanged)
 
     /** @brief UTC reception time of the latest live sample of any metric. */
     Q_PROPERTY(QDateTime lastSeen READ lastSeen NOTIFY lastSeenChanged)
@@ -166,6 +166,8 @@ public:
     Q_INVOKABLE void dismissPersistenceError();
 
 signals:
+    /** @brief Name, category, transport, description or enablement changed. */
+    void configurationChanged();
     /** @brief Notifies QML of a new live telemetry reception time. */
     void lastSeenChanged();
 

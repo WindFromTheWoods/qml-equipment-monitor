@@ -238,6 +238,7 @@ void TestSqlitePersistence::upgradesExistingDatabase_data()
     QTest::addColumn<int>("version");
     QTest::newRow("version 1") << 1;
     QTest::newRow("version 2") << 2;
+    QTest::newRow("version 3") << 3;
 }
 
 void TestSqlitePersistence::upgradesExistingDatabase()
@@ -267,8 +268,14 @@ void TestSqlitePersistence::upgradesExistingDatabase()
         QVERIFY2(database.open(&error), qPrintable(error));
         QSqlQuery query(database.connection());
         // Recreate a pre-configuration schema in the temporary database.
-        QVERIFY(query.exec(QStringLiteral("DROP TABLE alarm_rules")));
-        QVERIFY(query.exec(QStringLiteral("DROP TABLE devices")));
+        if (version < 3) {
+            QVERIFY(query.exec(QStringLiteral("DROP TABLE alarm_rules")));
+            QVERIFY(query.exec(QStringLiteral("DROP TABLE devices")));
+        } else {
+            for (const auto *column : {"mqtt_host", "mqtt_port", "mqtt_username"}) {
+                QVERIFY(query.exec(QStringLiteral("ALTER TABLE devices DROP COLUMN ") + column));
+            }
+        }
         if (version == 1) {
             QVERIFY(query.exec(QStringLiteral("DROP INDEX idx_telemetry_time")));
         }
@@ -285,7 +292,7 @@ void TestSqlitePersistence::upgradesExistingDatabase()
         QSqlQuery query(database.connection());
         QVERIFY(query.exec(QStringLiteral("SELECT MAX(version) FROM schema_migrations")));
         QVERIFY(query.next());
-        QCOMPARE(query.value(0).toInt(), 3);
+        QCOMPARE(query.value(0).toInt(), 4);
         QVERIFY(query.exec(QStringLiteral("PRAGMA index_info(idx_telemetry_time)")));
         QVERIFY(query.next());
         QCOMPARE(query.value(2).toString(), QStringLiteral("timestamp_utc"));
@@ -365,6 +372,7 @@ void TestSqlitePersistence::persistsDeviceConfigurationAndRules()
         config.name = QStringLiteral("Operator's pump");
         config.transportType = TransportType::MQTT;
         config.enabled = false;
+        config.mqtt = {QStringLiteral("sensor.local"), 2883, QStringLiteral("operator")};
         QVERIFY2(devices.save(config, &error), qPrintable(error));
         rule.threshold = 62.5;
         rule.operation = ComparisonOperation::LessThanOrEqual;
@@ -386,6 +394,7 @@ void TestSqlitePersistence::persistsDeviceConfigurationAndRules()
         QCOMPARE(device.description, config.description);
         QCOMPARE(device.transportType, config.transportType);
         QCOMPARE(device.enabled, config.enabled);
+        QVERIFY(device.mqtt == config.mqtt);
         const auto restored = rules.rule(device.id, rule.metricKey);
         QVERIFY(restored.has_value());
         QCOMPARE(restored->id, ruleId);

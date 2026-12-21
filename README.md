@@ -71,7 +71,32 @@ Worker thread                                 v      |
 
 `DeviceListModel` exposes `id`, `name`, `type`, `status`, `temperature`, `alarmState`, `lastSeen` and `enabled` alongside the existing dashboard roles. The alarm state is `Normal`, `Active` or `Acknowledged`. Live updates notify only the affected row and changed roles.
 
-Use `insertDevice(row, viewModel)` and `removeRow(row)` to change the displayed list. Hidden sessions keep running. To delete a registered simulator, `DeviceFleet::removeDevice` first deletes its catalog entry and rules, then stops the session and releases its objects. If the database rejects deletion, monitoring continues. Selection follows the same device as rows move. Removing the selected device selects its successor, or the previous device at the end of the list. An empty list has index -1 and no current device.
+Use `insertDevice(row, viewModel)` and `removeRow(row)` to change the displayed list. Hidden sessions keep running. To delete a registered device, `DeviceFleet::removeDevice` drains pending writes, deletes the catalog entry and rules, then stops the session and releases its objects. If the database rejects deletion, monitoring continues. Selection follows the same device as rows move. Removing the selected device selects its successor, or the previous device at the end of the list. An empty list has index -1 and no current device.
+
+### Managing devices
+
+Open **Manage devices** in the header, even when the catalog is empty.
+Select a device to edit it or choose **Add device**. Enter a name, equipment
+type and optional description. Accept the generated UUID or paste the device's
+UUID before the first save. Existing UUIDs cannot be edited.
+
+- **Save device** applies changes immediately. Name and description edits keep
+  the current connection. Changing the endpoint, credentials or protocol
+  replaces the transport while preserving the chart, rules and selection.
+- **Enabled** controls monitoring across launches. A disabled device still shows
+  its history. Start and Stop on the dashboard only affect the current session.
+- **Test connection** uses an isolated client. Simulator tests wait for one
+  sample. MQTT tests check broker acceptance and both subscriptions without
+  recording measurements or changing the live session.
+- **Delete** requires confirmation. Register the same UUID again to restore
+  retained measurements and alarm history. Deleted rules are not recreated.
+
+Migration 4 adds `mqtt_host`, `mqtt_port` and `mqtt_username` to `devices`.
+Legacy connections with empty hosts use the environment defaults. The password
+stays in memory for reconnects. A blank password on edit preserves the current
+one only for the same host, port and username. Use **Clear session password**
+to remove it. Enter it again after restarting. MQTT uses unencrypted TCP.
+Use only trusted test networks and credentials.
 
 ### Device configuration and state
 
@@ -113,16 +138,11 @@ the static asynchronous client. Shared builds also require the Paho runtime.
 1. Run `docker compose up -d --wait mosquitto`. Anonymous, unencrypted TCP is
    exposed on host loopback only. The client defaults to `127.0.0.1:1883`.
    Override `EQUIPMENT_MQTT_HOST` and `EQUIPMENT_MQTT_PORT` before launch.
-2. Launch once to create the catalog. With the monitor closed, register a
-   separate demo device in the application's SQLite database:
-
-   ```sql
-   INSERT INTO devices (id, name, type, transport_type, enabled)
-   VALUES ('25bbd3a6-17a0-4c65-9709-635ea0541df8', 'MQTT demo', 'Sensor', 1, 1)
-   ON CONFLICT(id) DO NOTHING;
-   ```
-
-3. Start the MQTT build, select **MQTT demo** and wait for **Broker connected**. Run
+2. In the MQTT build, open **Manage devices → Add device**. Name the device
+   **MQTT demo**, set the UUID to `25bbd3a6-17a0-4c65-9709-635ea0541df8`
+   and select **MQTT**. Keep the local defaults with no username or password.
+   Choose **Test connection**, then **Save device** and close the editor.
+3. Wait for **Broker connected** on the dashboard. Run
    `docker compose run --rm publish` from the repository root. Expect 76.4 °C
    on the chart and three rows in SQLite. The demo uses Unix seconds as the
    sequence, so wait at least one second between publishes.

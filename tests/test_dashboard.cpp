@@ -1,4 +1,5 @@
 #include "app/DeviceFleet.h"
+#include "app/DeviceManager.h"
 #include "infrastructure/AsyncTelemetryWriter.h"
 #include "infrastructure/SqliteAlarmRepository.h"
 #include "infrastructure/SqliteAlarmRuleRepository.h"
@@ -11,6 +12,10 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QTemporaryDir>
+#include <QSqlQuery>
+#include <QSqlRecord>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTest>
 
 namespace equipment {
@@ -66,8 +71,10 @@ void TestDashboard::switchesLiveDevicesAndRoutesCommands()
     for (int i = 0; i < model.rowCount(); ++i) {
         devices[i]->setAlarmThreshold(thresholds[i]);
     }
+    DeviceManager manager(fleet, model);
     QQmlApplicationEngine engine;
-    engine.setInitialProperties({{QStringLiteral("deviceModel"), QVariant::fromValue(&model)}});
+    engine.setInitialProperties({{QStringLiteral("deviceModel"), QVariant::fromValue(&model)},
+                                 {QStringLiteral("deviceManager"), QVariant::fromValue(&manager)}});
     engine.loadFromModule(QStringLiteral("EquipmentMonitor"), QStringLiteral("Main"));
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
     QVERIFY(window);
@@ -133,6 +140,115 @@ void TestDashboard::switchesLiveDevicesAndRoutesCommands()
     QCOMPARE(read("temperatureChart", "series").toList(), devices[2]->temperatureSeries());
     QCOMPARE(read("thresholdInput", "value").toInt(), thresholds[2]);
     QCOMPARE(read("statusCard", "value").toString(), QStringLiteral("Normal"));
+
+    // Exercise the real popup, including its confirmation and live session changes.
+    QVERIFY(click("manageDevices"));
+    QTRY_VERIFY(find("deviceNameField"));
+    QTRY_COMPARE(read("deviceNameField", "text").toString(), devices[2]->deviceName());
+    QVERIFY(click("manageRow0"));
+    QCOMPARE(read("deviceNameField", "text").toString(), devices[0]->deviceName());
+    QVERIFY(click("addDevice"));
+    QVERIFY(find("deviceNameField")->setProperty("text", QStringLiteral("Test pump")));
+    QVERIFY(find("deviceDescription")->setProperty("text", QStringLiteral("Second circuit")));
+    QVERIFY(click("testConnection"));
+    QTRY_COMPARE(read("managementMessage", "text").toString(), QStringLiteral("Test measurement received."));
+    QCOMPARE(model.rowCount(), 2);
+    QVERIFY(click("saveDevice"));
+    QTRY_COMPARE(model.rowCount(), 3);
+    const auto added = fleet.devices().last();
+    const auto id = added->deviceId();
+    QCOMPARE(model.currentDevice(), added);
+    QVERIFY(added->online());
+    QCOMPARE(added->description(), QStringLiteral("Second circuit"));
+    QVERIFY(find("deviceNameField")->setProperty("text", QStringLiteral("Renamed pump")));
+    QVERIFY(click("deviceEnabled"));
+    QVERIFY(click("saveDevice"));
+    QCOMPARE(added->deviceName(), QStringLiteral("Renamed pump"));
+    QCOMPARE(model.index(2).data(DeviceListModel::NameRole).toString(), added->deviceName());
+    QVERIFY(!added->deviceEnabled());
+    QVERIFY(!added->online());
+    QVERIFY(click("deviceEnabled"));
+    QVERIFY(click("saveDevice"));
+    QVERIFY(added->online());
+    QVERIFY(find("deviceTransport")->setProperty("currentIndex", 1));
+    QTRY_COMPARE(read("deviceTransport", "currentIndex").toInt(), 1);
+    if (manager.mqttAvailable()) {
+        QVERIFY(find("brokerPort")->setProperty("text", QStringLiteral("0")));
+        QVERIFY(click("saveDevice"));
+        QVERIFY(!read("managementMessage", "text").toString().isEmpty());
+        QCOMPARE(added->transportType(), QStringLiteral("Simulator"));
+        QTcpServer broker;
+        QVERIFY(broker.listen(QHostAddress::LocalHost));
+        QVERIFY(find("brokerHost")->setProperty("text", QStringLiteral("127.0.0.1")));
+        QVERIFY(find("brokerPort")->setProperty("text", QString::number(broker.serverPort())));
+        QVERIFY(find("brokerUsername")->setProperty("text", QStringLiteral("operator")));
+        const auto token = QUuid::createUuid().toString(QUuid::Id128);
+        QVERIFY(find("brokerPassword")->setProperty("text", token));
+        QVERIFY(click("testConnection"));
+        QTRY_VERIFY(broker.hasPendingConnections());
+        auto *peer = broker.nextPendingConnection();
+        QTRY_VERIFY(peer->bytesAvailable() >= 2);
+        const auto length = static_cast<quint8>(peer->peek(2)[1]);
+        QTRY_COMPARE(peer->bytesAvailable(), 2 + length);
+        QVERIFY(peer->readAll().endsWith(token.toUtf8()));
+        peer->write(QByteArray::fromHex("20020000"));
+        for (int i = 0; i < 2; ++i) {
+            QTRY_VERIFY(peer->bytesAvailable() >= 2);
+            const int size = 2 + static_cast<quint8>(peer->peek(2)[1]);
+            QTRY_VERIFY(peer->bytesAvailable() >= size);
+            const auto subscribe = peer->read(size);
+            QCOMPARE(subscribe[0], char(0x82));
+            peer->write(QByteArray::fromHex("9003") + subscribe.mid(2, 2) + char(1));
+        }
+        QTRY_VERIFY(read("managementMessage", "text").toString().startsWith("Broker connected"));
+        QTRY_COMPARE(peer->state(), QAbstractSocket::UnconnectedState);
+        QCOMPARE(added->transportType(), QStringLiteral("Simulator"));
+        QVERIFY(added->online());
+        QVERIFY(click("deviceEnabled"));
+        QVERIFY(click("saveDevice"));
+        QCOMPARE(added->transportType(), QStringLiteral("MQTT"));
+        QCOMPARE(fleet.configuration(id)->mqtt.port, broker.serverPort());
+        QVERIFY(read("brokerPassword", "text").toString().isEmpty());
+        const auto draft = manager.draft(id.toString());
+        QVERIFY(!draft.contains("password"));
+        QSqlQuery stored(database.connection());
+        stored.prepare(QStringLiteral("SELECT * FROM devices WHERE id=?"));
+        stored.addBindValue(id.toString(QUuid::WithoutBraces));
+        QVERIFY(stored.exec() && stored.next());
+        QCOMPARE(stored.value("mqtt_username").toString(), QStringLiteral("operator"));
+        for (int i = 0; i < stored.record().count(); ++i) {
+            QVERIFY(!stored.value(i).toString().contains(token));
+        }
+        stored.finish();
+        QVERIFY(!added->deviceEnabled());
+    }
+    QVERIFY(click("deleteDevice"));
+    QVERIFY(click("cancelDevice"));
+    QCOMPARE(model.rowCount(), 3);
+    QVERIFY(click("deleteDevice"));
+    QVERIFY(click("confirmDelete"));
+    QCOMPARE(model.rowCount(), 2);
+    QVERIFY(!fleet.configuration(id));
+    const auto recorded = telemetry.sampleCount(id, QStringLiteral("temperature"));
+    QVERIFY(recorded > 0);
+    auto draft = manager.draft({});
+    draft["uuid"] = id.toString(QUuid::WithoutBraces);
+    draft["name"] = QStringLiteral("Restored pump");
+    draft["enabled"] = false;
+    QCOMPARE(manager.save({}, draft, {}), QString{});
+    QCOMPARE(fleet.devices().last()->sampleCount(), recorded);
+    QVERIFY(!manager.save({}, draft, {}).isEmpty());
+    QCOMPARE(model.rowCount(), 3);
+    for (const auto &config : catalog.devices()) {
+        QVERIFY(manager.remove(config.id.toString()).isEmpty());
+    }
+    QCOMPARE(model.rowCount(), 0);
+    QVERIFY(click("addDevice"));
+    QVERIFY(find("deviceNameField")->setProperty("text", QStringLiteral("First sensor")));
+    QVERIFY(click("saveDevice"));
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(model.currentIndex(), 0);
+    QVERIFY(fleet.devices().first()->online());
 }
 
 } // namespace equipment

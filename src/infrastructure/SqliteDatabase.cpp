@@ -228,7 +228,13 @@ bool SqliteDatabase::migrate(QString *errorMessage)
             "SELECT id,'temperature',80.0,0,2 FROM devices"),
     };
 
-    const QList<QStringList> migrations{initialSchema, retentionIndex, configuration};
+    const QStringList mqtt{
+        QStringLiteral("ALTER TABLE devices ADD COLUMN mqtt_host TEXT NOT NULL DEFAULT ''"),
+        QStringLiteral("ALTER TABLE devices ADD COLUMN mqtt_port INTEGER NOT NULL DEFAULT 1883 "
+                       "CHECK(mqtt_port BETWEEN 1 AND 65535)"),
+        QStringLiteral("ALTER TABLE devices ADD COLUMN mqtt_username TEXT NOT NULL DEFAULT ''"),
+    };
+    const QList<QStringList> migrations{initialSchema, retentionIndex, configuration, mqtt};
     if (currentVersion >= migrations.size()) {
         return true;
     }

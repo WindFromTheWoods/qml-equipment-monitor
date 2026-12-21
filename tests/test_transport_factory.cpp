@@ -145,6 +145,29 @@ private slots:
         source->stop();
     }
 
+    /** @brief Uses the device endpoint and runtime-only credentials in MQTT CONNECT. */
+    void perDeviceEndpoint()
+    {
+        QTcpServer broker;
+        QVERIFY(broker.listen(QHostAddress::LocalHost));
+        const DeviceConfig config{.id = QUuid::createUuid(), .transportType = TransportType::MQTT,
+                                  .mqtt = {QStringLiteral("127.0.0.1"), broker.serverPort(),
+                                           QStringLiteral("operator")}};
+        const auto token = QUuid::createUuid().toByteArray(QUuid::Id128);
+        auto source = TransportFactory::create(config, token);
+        QVERIFY(source);
+        source->start();
+        QTRY_VERIFY(broker.hasPendingConnections());
+        auto *peer = broker.nextPendingConnection();
+        QTRY_VERIFY(peer->bytesAvailable() >= 2);
+        const auto length = static_cast<quint8>(peer->peek(2)[1]);
+        QTRY_COMPARE(peer->bytesAvailable(), 2 + length);
+        const auto packet = peer->readAll();
+        QCOMPARE(packet.at(9) & 0xc0, 0xc0);
+        QVERIFY(packet.endsWith(QByteArray("operator") + char(0) + char(token.size()) + token));
+        source->stop();
+    }
+
     /** @brief Stop during setup and destruction after subscription both release the socket. */
     void cancelsMqttSession()
     {

@@ -11,7 +11,8 @@ namespace {
 bool validDevice(const DeviceConfig &config)
 {
     return !config.id.isNull() && !config.name.trimmed().isEmpty()
-        && !config.type.trimmed().isEmpty()
+        && !config.type.trimmed().isEmpty() && config.mqtt.port != 0
+        && !config.mqtt.host.contains('@') && !config.mqtt.host.contains('/')
         && (config.transportType == TransportType::Simulator
             || config.transportType == TransportType::MQTT);
 }
@@ -31,7 +32,8 @@ QList<DeviceConfig> SqliteDeviceRepository::devices(QString *error) const
     }
     QSqlQuery query(m_database->connection());
     if (!query.exec(QStringLiteral(
-            "SELECT id,name,type,description,transport_type,enabled FROM devices ORDER BY rowid"))) {
+            "SELECT id,name,type,description,transport_type,enabled,"
+            "mqtt_host,mqtt_port,mqtt_username FROM devices ORDER BY rowid"))) {
         if (error) {
             *error = QStringLiteral("Cannot load devices: %1").arg(query.lastError().text());
         }
@@ -48,6 +50,7 @@ QList<DeviceConfig> SqliteDeviceRepository::devices(QString *error) const
             .description = query.value(3).toString(),
             .transportType = static_cast<TransportType>(query.value(4).toInt()),
             .enabled = query.value(5).toBool(),
+            .mqtt = {query.value(6).toString(), query.value(7).value<quint16>(), query.value(8).toString()},
         };
         if (!validDevice(config) || config.id.toString(QUuid::WithoutBraces) != id) {
             if (error) {
@@ -80,17 +83,23 @@ bool SqliteDeviceRepository::save(const DeviceConfig &config, QString *error)
 
     QSqlQuery query(m_database->connection());
     query.prepare(QStringLiteral(
-        "INSERT INTO devices(id,name,type,description,transport_type,enabled) "
-        "VALUES(:id,:name,:type,COALESCE(:description,''),:transport_type,:enabled) "
+        "INSERT INTO devices(id,name,type,description,transport_type,enabled,"
+        "mqtt_host,mqtt_port,mqtt_username) "
+        "VALUES(:id,:name,:type,COALESCE(:description,''),:transport_type,:enabled,"
+        "COALESCE(:host,''),:port,COALESCE(:username,'')) "
         "ON CONFLICT(id) DO UPDATE SET name=excluded.name, type=excluded.type, "
         "description=excluded.description, transport_type=excluded.transport_type, "
-        "enabled=excluded.enabled"));
+        "enabled=excluded.enabled, mqtt_host=excluded.mqtt_host, mqtt_port=excluded.mqtt_port, "
+        "mqtt_username=excluded.mqtt_username"));
     query.bindValue(QStringLiteral(":id"), config.id.toString(QUuid::WithoutBraces));
     query.bindValue(QStringLiteral(":name"), config.name);
     query.bindValue(QStringLiteral(":type"), config.type);
     query.bindValue(QStringLiteral(":description"), config.description);
     query.bindValue(QStringLiteral(":transport_type"), static_cast<int>(config.transportType));
     query.bindValue(QStringLiteral(":enabled"), config.enabled);
+    query.bindValue(QStringLiteral(":host"), config.mqtt.host);
+    query.bindValue(QStringLiteral(":port"), config.mqtt.port);
+    query.bindValue(QStringLiteral(":username"), config.mqtt.username);
     if (!query.exec()) {
         if (error) {
             *error = QStringLiteral("Cannot save device: %1").arg(query.lastError().text());

@@ -22,6 +22,13 @@ ApplicationWindow {
     color: Theme.background
 
     required property var deviceModel
+    required property var deviceManager
+
+    DeviceManagement {
+        id: management
+        manager: root.deviceManager
+        deviceModel: root.deviceModel
+    }
     property bool lightTheme: false
     Binding {
         target: Theme
@@ -60,6 +67,14 @@ ApplicationWindow {
                 font.pixelSize: 16
                 font.weight: Font.DemiBold
                 font.letterSpacing: 1.1
+            }
+
+            AppButton {
+                objectName: "manageDevices"
+                Layout.preferredHeight: 34
+                tone: AppButton.Outline
+                text: "Manage devices"
+                onClicked: management.open()
             }
 
             AppButton {

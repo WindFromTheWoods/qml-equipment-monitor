@@ -11,8 +11,14 @@ namespace equipment {
 
 /** @brief Owns one device pipeline in dependency order for safe reverse destruction. */
 struct DeviceFleet::Session {
-    /** @brief Outlives the service that borrows it. */
-    std::unique_ptr<IDeviceTransport> transport;
+    QByteArray password; ///< Runtime only. Never sent to a repository.
+    std::unique_ptr<IDeviceTransport> transport; ///< Sole owner of the source.
+    /** @brief Credentials cannot follow a change of endpoint or login. */
+    bool sameSource(const DeviceConfig &config) const
+    {
+        const auto &current = service.device().config;
+        return config.transportType == current.transportType && config.mqtt == current.mqtt;
+    }
     /** @brief Coordinates persistence and alarm evaluation for this device. */
     MonitoringService service;
     /** @brief Exposes the session to the dashboard until the device is removed. */
@@ -68,7 +74,102 @@ bool DeviceFleet::loadConfiguration(
             m_writer, m_history, m_alarms));
     }
     m_catalog = &catalog;
+    m_rules = &rules;
     m_sessions.swap(sessions);
+    return true;
+}
+
+DeviceFleet::Session *DeviceFleet::findSession(const QUuid &id) const
+{
+    for (const auto &session : m_sessions) {
+        if (session->service.deviceId() == id) {
+            return session.get();
+        }
+    }
+    return nullptr;
+}
+
+std::optional<DeviceConfig> DeviceFleet::configuration(const QUuid &id) const
+{
+    if (const auto *session = findSession(id)) {
+        return session->service.device().config;
+    }
+    return std::nullopt;
+}
+
+std::unique_ptr<IDeviceTransport> DeviceFleet::probe(
+    const DeviceConfig &config, const std::optional<QByteArray> &password) const
+{
+    const auto *session = findSession(config.id);
+    return TransportFactory::create(config, password.value_or(
+        session && session->sameSource(config) ? session->password : QByteArray{}));
+}
+
+bool DeviceFleet::addDevice(const DeviceConfig &config, QString &error, const QByteArray &password)
+{
+    if (!m_catalog || config.id.isNull()) {
+        error = QStringLiteral("A valid device UUID and an initialized catalog are required.");
+        return false;
+    }
+    const auto catalog = m_catalog->devices(&error);
+    if (!error.isEmpty()) {
+        return false;
+    }
+    if (std::any_of(catalog.begin(), catalog.end(), [&](const auto &d) { return d.id == config.id; })) {
+        error = QStringLiteral("This UUID is already registered.");
+        return false;
+    }
+    auto source = TransportFactory::create(config, password);
+    if (!source) {
+        error = QStringLiteral("Transport unavailable in this build.");
+        return false;
+    }
+    const AlarmRule rule{.metricKey = QStringLiteral("temperature"), .threshold = 80.0, .enabled = false};
+    auto session = std::make_unique<Session>(std::move(source), config, rule, *m_rules,
+                                             m_writer, m_history, m_alarms);
+    session->password = password;
+    if (!session->service.restoreHistory()) {
+        error = session->viewModel.persistenceErrorMessage();
+        return false;
+    }
+    if (!m_catalog->save(config, &error)) {
+        return false;
+    }
+    m_sessions.push_back(std::move(session));
+    if (m_started) {
+        m_sessions.back()->service.start();
+    }
+    return true;
+}
+
+bool DeviceFleet::updateDevice(const DeviceConfig &config, QString &error,
+                               const std::optional<QByteArray> &password)
+{
+    auto *session = findSession(config.id);
+    if (!session) {
+        error = QStringLiteral("Unknown device.");
+        return false;
+    }
+    std::unique_ptr<IDeviceTransport> replacement;
+    if (!session->sameSource(config) || (password && *password != session->password)) {
+        replacement = probe(config, password);
+        if (!replacement) {
+            error = QStringLiteral("Transport unavailable in this build.");
+            return false;
+        }
+    }
+    if (!m_catalog->save(config, &error)) {
+        return false;
+    }
+    if (replacement) {
+        session->password = password.value_or(QByteArray{});
+        session->transport.swap(replacement);
+    }
+    const bool newlyEnabled = config.enabled && !session->service.device().config.enabled;
+    session->service.reconfigure(config, session->transport.get());
+    if (m_started && newlyEnabled) {
+        session->service.start();
+    }
     return true;
 }
 
@@ -81,7 +182,8 @@ bool DeviceFleet::removeDevice(const QUuid &id, QString &error)
         error = QStringLiteral("Unknown device: %1").arg(id.toString());
         return false;
     }
-    if (!m_catalog->remove(id, &error)) {
+    // A subsequent registration can immediately recover the last pending samples.
+    if (!m_writer->flush(&error) || !m_catalog->remove(id, &error)) {
         return false;
     }
 
@@ -99,6 +201,7 @@ DeviceFleet::~DeviceFleet()
 
 void DeviceFleet::stop()
 {
+    m_started = false;
     for (const auto &session : m_sessions) {
         session->service.stop();
     }
@@ -125,6 +228,7 @@ void DeviceFleet::restoreHistory()
 
 void DeviceFleet::start()
 {
+    m_started = true;
     for (const auto &session : m_sessions) {
         session->service.start();
     }

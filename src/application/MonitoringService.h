@@ -84,6 +84,9 @@ public:
     /** @brief Stops the configured telemetry transport. */
     void stop();
 
+    /** @brief Applies persisted settings without replacing history, alarms or the view model. */
+    void reconfigure(const DeviceConfig &config, IDeviceTransport *transport);
+
     /**
      * @brief Replaces the active alarm rule and re-evaluates the latest sample.
      * @param alarmRule New rule to apply.
@@ -94,6 +97,8 @@ public:
     void acknowledgeAlarm();
 
 signals:
+    /** @brief Persistent device properties changed. */
+    void configurationChanged();
     /** @brief Broker state or monitoring intent changed. */
     void connectionChanged();
 
@@ -147,6 +152,8 @@ private slots:
     void onDeviceStatusChanged(equipment::DeviceStatus status);
 
 private:
+    void bindTransport(); ///< Attaches the current telemetry source.
+
     /**
      * @brief Updates the current alarm lifecycle for a sample.
      * @param sample Latest accepted telemetry sample.

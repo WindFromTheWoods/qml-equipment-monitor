@@ -35,6 +35,15 @@ MonitoringService::MonitoringService(
     Q_ASSERT(m_alarmRepository != nullptr);
     Q_ASSERT(!deviceId().isNull());
 
+    bindTransport();
+    connect(m_telemetryWriter, &ITelemetryWriter::persistenceError,
+            this, &MonitoringService::persistenceError);
+    connect(m_telemetryWriter, &ITelemetryWriter::alarmPersisted,
+            this, &MonitoringService::onAlarmPersisted);
+}
+
+void MonitoringService::bindTransport()
+{
     connect(
         m_transport,
         &IDeviceTransport::telemetryReceived,
@@ -51,16 +60,25 @@ MonitoringService::MonitoringService(
             emit connectionChanged();
         }
     });
-    connect(
-        m_telemetryWriter,
-        &ITelemetryWriter::persistenceError,
-        this,
-        &MonitoringService::persistenceError);
-    connect(
-        m_telemetryWriter,
-        &ITelemetryWriter::alarmPersisted,
-        this,
-        &MonitoringService::onAlarmPersisted);
+}
+
+void MonitoringService::reconfigure(const DeviceConfig &config, IDeviceTransport *transport)
+{
+    Q_ASSERT(transport && config.id == deviceId());
+    const bool resume = config.enabled && m_device.state.monitoringActive;
+    if (!config.enabled || transport != m_transport) {
+        stop();
+    }
+    if (transport != m_transport) {
+        m_transport->disconnect(this);
+        m_transport = transport;
+        bindTransport();
+    }
+    m_device.config = config;
+    emit configurationChanged();
+    if (resume) {
+        start();
+    }
 }
 
 const Device &MonitoringService::device() const noexcept

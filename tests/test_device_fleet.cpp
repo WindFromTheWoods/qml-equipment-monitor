@@ -82,6 +82,13 @@ void TestDeviceFleet::registersAndRemovesRunningDevice()
         // A failed catalog edit must keep the active session and selection intact.
         QSqlQuery query(database.connection());
         QVERIFY(query.exec(QStringLiteral("PRAGMA query_only = ON")));
+        auto changed = config;
+        changed.enabled = false;
+        changed.name = QStringLiteral("Rejected");
+        QVERIFY(!fleet.updateDevice(changed, error));
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(selected->deviceName(), config.name);
+        QVERIFY(selected->online());
         QVERIFY(!fleet.removeDevice(config.id, error));
         QVERIFY(!error.isEmpty());
         QVERIFY(selected && selected->online());

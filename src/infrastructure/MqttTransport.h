@@ -1,6 +1,7 @@
 #pragma once
 
 #include "application/IDeviceTransport.h"
+#include "domain/DeviceConfig.h"
 #include "infrastructure/MqttMessages.h"
 
 #include <QTimer>
@@ -14,7 +15,7 @@ class MqttTransport final : public IDeviceTransport {
 
 public:
     /** @brief Binds both v1 topics to the supplied UUID. */
-    explicit MqttTransport(QUuid deviceId);
+    explicit MqttTransport(QUuid deviceId, MqttSettings settings, QByteArray password);
     ~MqttTransport() override;
     /** @brief Starts monitoring, including automatic retries. */
     void start() override;
@@ -32,6 +33,8 @@ private:
     void setStatus(DeviceStatus status); ///< Publishes transitions only.
     void subscribed(); ///< Arms the first-sample deadline after both subscriptions.
 
+    const MqttSettings m_settings; ///< Per-device broker settings.
+    const QByteArray m_password; ///< Session-only credential for reconnects.
     MqttMessages m_messages; ///< Device identity and last accepted sequence.
     std::unique_ptr<Connection> m_client; ///< Owns the Paho callback context.
     quint64 m_generation{0}; ///< Identifies callbacks queued before a restart.

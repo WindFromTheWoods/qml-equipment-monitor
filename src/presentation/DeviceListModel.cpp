@@ -204,6 +204,9 @@ void DeviceListModel::observeDevice(int row)
             }
         }));
     };
+    watch(&TelemetryViewModel::configurationChanged,
+          {Qt::DisplayRole, NameRole, DeviceNameRole, TypeRole, DeviceTypeRole,
+           DescriptionRole, TransportTypeRole, EnabledRole, DeviceEnabledRole});
     watch(&TelemetryViewModel::statusChanged, {StatusRole, StatusTextRole, OnlineRole});
     watch(&TelemetryViewModel::telemetryChanged, {TemperatureRole});
     watch(&TelemetryViewModel::lastSeenChanged, {LastSeenRole});

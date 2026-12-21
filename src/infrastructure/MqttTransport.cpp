@@ -2,6 +2,7 @@
 
 #include <MQTTAsync.h>
 #include <algorithm>
+#include <utility>
 
 namespace equipment {
 
@@ -54,8 +55,10 @@ struct MqttTransport::Connection {
     }
 };
 
-MqttTransport::MqttTransport(QUuid deviceId)
-    : m_messages(deviceId)
+MqttTransport::MqttTransport(QUuid deviceId, MqttSettings settings, QByteArray password)
+    : m_settings(std::move(settings))
+    , m_password(std::move(password))
+    , m_messages(deviceId)
 {
     for (auto *timer : {&m_setup, &m_watchdog, &m_retry}) {
         timer->setSingleShot(true);
@@ -92,13 +95,16 @@ void MqttTransport::connectBroker()
     if (!m_running || m_client) {
         return;
     }
-    const auto host = qEnvironmentVariable("EQUIPMENT_MQTT_HOST", QStringLiteral("127.0.0.1"));
-    const auto port = qEnvironmentVariable("EQUIPMENT_MQTT_PORT", QStringLiteral("1883")).toUShort();
+    const auto host = m_settings.host.isEmpty()
+        ? qEnvironmentVariable("EQUIPMENT_MQTT_HOST", QStringLiteral("127.0.0.1")) : m_settings.host;
+    const auto port = m_settings.host.isEmpty()
+        ? qEnvironmentVariable("EQUIPMENT_MQTT_PORT", QStringLiteral("1883")).toUShort() : m_settings.port;
     if (host.trimmed().isEmpty() || !port) {
         setStatus(DeviceStatus::Error);
         return;
     }
-    const auto uri = QStringLiteral("tcp://%1:%2").arg(host).arg(port).toUtf8();
+    const auto endpoint = host.contains(':') && !host.startsWith('[') ? "[" + host + "]" : host;
+    const auto uri = QStringLiteral("tcp://%1:%2").arg(endpoint).arg(port).toUtf8();
     const auto id = QUuid::createUuid().toByteArray(QUuid::Id128).left(23);
     m_client = std::make_unique<Connection>(this, ++m_generation);
     auto &client = *m_client;
@@ -112,6 +118,9 @@ void MqttTransport::connectBroker()
     }
 
     MQTTAsync_connectOptions options = MQTTAsync_connectOptions_initializer;
+    const auto username = m_settings.username.toUtf8();
+    options.username = username.isEmpty() ? nullptr : username.constData();
+    options.password = m_password.isEmpty() ? nullptr : m_password.constData();
     options.MQTTVersion = MQTTVERSION_3_1_1;
     options.connectTimeout = 10;
     options.keepAliveInterval = 10;

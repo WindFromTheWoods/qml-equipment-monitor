@@ -11,6 +11,15 @@ enum class TransportType {
     MQTT = 1
 };
 
+/** @brief Non-secret MQTT settings. Empty host uses the process defaults. */
+struct MqttSettings {
+    QString host; ///< Broker hostname without credentials or URI scheme.
+    quint16 port{1883}; ///< Broker TCP port.
+    QString username; ///< Optional broker login, never a password.
+    /** @brief Compares the endpoint and login before reusing a session. */
+    bool operator==(const MqttSettings &) const = default;
+};
+
 /** Persistent settings, independent of any monitoring session. */
 struct DeviceConfig {
     /** @brief Stable key shared by the device, its measurements and its alarm rules. */
@@ -25,6 +34,7 @@ struct DeviceConfig {
     TransportType transportType{TransportType::Simulator};
     /** @brief Allows monitoring to start without changing the saved configuration. */
     bool enabled{true};
+    MqttSettings mqtt{}; ///< Per-device endpoint and login.
 
     /** @brief Stable protocol label shared by all device views. */
     [[nodiscard]] QString transportName() const

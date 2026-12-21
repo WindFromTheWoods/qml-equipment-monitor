@@ -4,6 +4,7 @@
 #include "presentation/TelemetryViewModel.h"
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace equipment {
@@ -20,6 +21,17 @@ public:
     [[nodiscard]] bool loadConfiguration(
         IDeviceRepository &catalog, IAlarmRuleRepository &rules, QString &error);
 
+    /** @brief Registers a new UUID and restores any retained history. */
+    bool addDevice(const DeviceConfig &config, QString &error, const QByteArray &password = {});
+    /** @brief Updates the same UUID, replacing only a changed transport. */
+    bool updateDevice(const DeviceConfig &config, QString &error,
+                      const std::optional<QByteArray> &password = std::nullopt);
+    /** @brief Returns settings without exposing credentials. */
+    std::optional<DeviceConfig> configuration(const QUuid &id) const;
+    /** @brief Builds a separate test client without changing the catalog. */
+    std::unique_ptr<IDeviceTransport> probe(const DeviceConfig &config,
+                                          const std::optional<QByteArray> &password) const;
+
     /** Delete the catalog entry and release its session, retaining historical data. */
     [[nodiscard]] bool removeDevice(const QUuid &id, QString &error);
 
@@ -35,6 +47,8 @@ public:
 private:
     /** @brief Borrowed catalog used for removals after configuration has loaded. */
     IDeviceRepository *m_catalog{nullptr};
+    IAlarmRuleRepository *m_rules{nullptr}; ///< Borrowed rule store for new sessions.
+    bool m_started{false}; ///< Start enabled devices added to a running fleet.
     /** @brief Shared asynchronous writer for measurements and alarm transitions. */
     ITelemetryWriter *m_writer;
     /** @brief Shared source of historical measurements. */
@@ -42,6 +56,7 @@ private:
     /** @brief Shared source of previously recorded alarms. */
     IAlarmRepository *m_alarms;
     struct Session;
+    Session *findSession(const QUuid &id) const; ///< Lookup by stable identity.
     /** @brief Owns sessions at stable addresses while the fleet changes. */
     std::vector<std::unique_ptr<Session>> m_sessions;
 };

@@ -16,6 +16,10 @@ TelemetryViewModel::TelemetryViewModel(MonitoringService *monitoringService, QOb
     , m_monitoringService(monitoringService)
 {
     Q_ASSERT(m_monitoringService != nullptr);
+    connect(m_monitoringService, &MonitoringService::configurationChanged, this, [this] {
+        emit configurationChanged();
+        emit statusChanged();
+    });
     connect(m_monitoringService, &MonitoringService::connectionChanged,
             this, &TelemetryViewModel::connectionChanged);
     connect(this, &TelemetryViewModel::telemetryChanged, this, &TelemetryViewModel::alarmConditionChanged);
