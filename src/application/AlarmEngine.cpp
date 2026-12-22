@@ -29,6 +29,18 @@ bool AlarmEngine::matches(
     return false;
 }
 
+bool AlarmEngine::clears(const TelemetrySample &sample, const AlarmRule &rule) const
+{
+    if (sample.metricKey != rule.metricKey)
+        return false;
+    if (!rule.enabled || rule.hysteresis == 0)
+        return !matches(sample, rule);
+    const bool high = rule.operation == ComparisonOperation::GreaterThan
+        || rule.operation == ComparisonOperation::GreaterThanOrEqual;
+    return high ? sample.value < rule.threshold - rule.hysteresis
+                : sample.value > rule.threshold + rule.hysteresis;
+}
+
 std::optional<Alarm> AlarmEngine::evaluate(
     const TelemetrySample &sample,
     const AlarmRule &rule) const

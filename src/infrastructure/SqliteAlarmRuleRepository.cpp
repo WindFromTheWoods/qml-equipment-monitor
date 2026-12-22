@@ -26,7 +26,8 @@ bool validKey(const QUuid &deviceId, const QString &metricKey, QString *error)
 
 bool validRule(const AlarmRule &rule)
 {
-    return std::isfinite(rule.threshold)
+    return std::isfinite(rule.threshold) && std::isfinite(rule.hysteresis)
+        && rule.hysteresis >= 0 && rule.delayMs >= 0
         && rule.operation >= ComparisonOperation::GreaterThan
         && rule.operation <= ComparisonOperation::LessThanOrEqual
         && rule.severity >= AlarmSeverity::Information
@@ -37,6 +38,8 @@ std::optional<AlarmRule> decodeRule(const QSqlQuery &query, QString *error)
 {
     AlarmRule result;
     result.metricKey = query.value(5).toString();
+    result.hysteresis = query.value(6).toDouble();
+    result.delayMs = query.value(7).toLongLong();
     result.id = query.value(0).toLongLong();
     result.threshold = query.value(1).toDouble();
     result.operation = static_cast<ComparisonOperation>(query.value(2).toInt());
@@ -67,7 +70,7 @@ std::optional<AlarmRule> SqliteAlarmRuleRepository::rule(
     }
     QSqlQuery query(m_database->connection());
     query.prepare(QStringLiteral(
-        "SELECT id,threshold,comparison,severity,enabled,metric_key FROM alarm_rules "
+        "SELECT id,threshold,comparison,severity,enabled,metric_key,hysteresis,delay_ms FROM alarm_rules "
         "WHERE device_id=:device_id AND metric_key=:metric_key"));
     query.bindValue(QStringLiteral(":device_id"), deviceId.toString(QUuid::WithoutBraces));
     query.bindValue(QStringLiteral(":metric_key"), metricKey);
@@ -87,7 +90,7 @@ QList<AlarmRule> SqliteAlarmRuleRepository::rulesForDevice(const QUuid &deviceId
         error->clear();
     QSqlQuery query(m_database->connection());
     query.prepare(QStringLiteral(
-        "SELECT id,threshold,comparison,severity,enabled,metric_key FROM alarm_rules "
+        "SELECT id,threshold,comparison,severity,enabled,metric_key,hysteresis,delay_ms FROM alarm_rules "
         "WHERE device_id=:device_id ORDER BY metric_key"));
     query.bindValue(QStringLiteral(":device_id"), deviceId.toString(QUuid::WithoutBraces));
     QList<AlarmRule> result;
@@ -121,11 +124,14 @@ bool SqliteAlarmRuleRepository::save(
 
     QSqlQuery query(m_database->connection());
     query.prepare(QStringLiteral(
-        "INSERT INTO alarm_rules(device_id,metric_key,threshold,comparison,severity,enabled) "
-        "VALUES(:device_id,:metric_key,:threshold,:comparison,:severity,:enabled) "
+        "INSERT INTO alarm_rules(device_id,metric_key,threshold,comparison,severity,enabled,hysteresis,delay_ms) "
+        "VALUES(:device_id,:metric_key,:threshold,:comparison,:severity,:enabled,:hysteresis,:delay) "
         "ON CONFLICT(device_id,metric_key) DO UPDATE SET "
         "threshold=excluded.threshold, comparison=excluded.comparison, "
-        "severity=excluded.severity, enabled=excluded.enabled"));
+        "severity=excluded.severity, enabled=excluded.enabled, "
+        "hysteresis=excluded.hysteresis, delay_ms=excluded.delay_ms"));
+    query.bindValue(":hysteresis", rule.hysteresis);
+    query.bindValue(":delay", rule.delayMs);
     query.bindValue(QStringLiteral(":device_id"), deviceId.toString(QUuid::WithoutBraces));
     query.bindValue(QStringLiteral(":metric_key"), rule.metricKey);
     query.bindValue(QStringLiteral(":threshold"), rule.threshold);

@@ -29,6 +29,33 @@ The operator can select a metric, configure its threshold, enable or disable its
 
 ![Dashboard after operator acknowledgement](docs/screenshots/acknowledged-alarm.png)
 
+### Alarm journal and rule settings
+
+Open **Alarms** for a paged journal of all devices, including retained alarms
+from removed devices identified by UUID. Filter by device, severity, status
+and local time raised. Dates use `yyyy-MM-dd` or `yyyy-MM-dd HH:mm`. The
+start is inclusive and the end exclusive. Empty bounds are unrestricted.
+The newest page refreshes every five seconds when scrolled to the top.
+Each query reads up to 50 events plus a lookahead on a worker-owned
+read-only connection.
+
+**Rule settings** edits comparison, severity, hysteresis in the metric unit
+and activation delay in seconds. With an **Above** threshold of 80, hysteresis
+of 5 and a two-second delay, the first reading above 80 starts a pending
+period. Another reading above 80 at least two seconds later raises the alarm
+if every intervening reading was also above 80. The alarm stays open at 75
+and resolves below 75. Low thresholds reverse the recovery direction. A
+disconnect, rule edit or non-matching measurement resets the pending period.
+Delays use sample timestamps and require new data. No timer raises an alarm
+from a single sample. Zero delay and zero hysteresis preserve the original
+threshold behavior.
+
+Migration 5 adds UTC acknowledgement and resolution timestamps and saves
+the two new rule parameters. Duration runs from activation until resolution,
+including time spent acknowledged. Legacy events without recorded transition
+times show a dash for unknown values. Existing rules receive zero delay and
+zero hysteresis.
+
 ## Architecture
 
 The application follows a Clean Architecture-inspired design with MVVM for its presentation layer.
@@ -373,7 +400,7 @@ The project runs eight CTest suites by default and nine in MQTT builds.
 - `DeviceFleet`: registration, session teardown, signal disconnection, independent telemetry, alarms and recovery from a reopened database.
 - `Dashboard`: the QML sidebar, charts and controls with three live simulators running offscreen. Thresholds of 40, 45 and 120 °C give predictable active, acknowledged and normal states after acknowledging the second device.
 - `AlarmEngine`: rule evaluation, metric filtering and threshold behavior.
-- `SqlitePersistence`: migrations from schema versions 1, 2 and 3, preservation of measurements and alarms across UUIDs, configuration, restart restoration and write failure handling.
+- `SqlitePersistence`: migrations from schema versions 1 through 4, preservation of measurements and alarms across UUIDs, configuration, restart restoration and write failure handling.
 - `AsyncTelemetryWriter`: bounded queues, timer-based flushing, batch persistence of 5,000 samples, retention and cleanup retry behavior.
 
 The [CI workflow](https://github.com/WindFromTheWoods/qml-equipment-monitor/actions/workflows/ci.yml) builds and tests the project on Linux/GCC, Windows/MSVC 2022 and Windows/MinGW 13.1. It also runs QML linting, generates API documentation on Linux and packages Windows runtime artifacts on successful builds.

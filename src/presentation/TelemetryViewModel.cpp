@@ -114,6 +114,8 @@ QVariantList TelemetryViewModel::metrics() const
         const auto alarm = m_monitoringService->currentAlarm(metric.key);
         result.append(QVariantMap{{"key", metric.key}, {"label", metric.label}, {"unit", metric.unit},
                                   {"threshold", rule.threshold}, {"enabled", rule.enabled},
+                                  {"hysteresis", rule.hysteresis}, {"delayMs", rule.delayMs},
+                                  {"severity", int(rule.severity)}, {"comparison", int(rule.operation)},
                                   {"active", alarm.has_value()}});
     }
     return result;
@@ -269,6 +271,18 @@ QString TelemetryViewModel::alarmMessage() const
     return QStringLiteral("%1 %2 %3 triggered the %4 %3 threshold")
         .arg(metric.label).arg(alarm->measuredValue, 0, 'f', metric.key == "rpm" ? 0 : 2)
         .arg(metric.unit).arg(alarm->threshold);
+}
+
+bool TelemetryViewModel::configureRule(double hysteresis, int delayMs, int severity, int comparison)
+{
+    if (severity < 0 || severity > 2 || comparison < 0 || comparison > 3)
+        return false;
+    auto rule = m_monitoringService->alarmRule(selectedKey());
+    rule.hysteresis = hysteresis;
+    rule.delayMs = delayMs;
+    rule.severity = static_cast<AlarmSeverity>(severity);
+    rule.operation = static_cast<ComparisonOperation>(comparison);
+    return m_monitoringService->setAlarmRule(rule);
 }
 
 void TelemetryViewModel::setRuleEnabled(bool enabled)

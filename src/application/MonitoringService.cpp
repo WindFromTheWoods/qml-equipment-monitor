@@ -134,7 +134,9 @@ AlarmRule MonitoringService::alarmRule(const QString &key) const
 bool MonitoringService::alarmConditionMet(const QString &key) const
 {
     const auto *state = channel(key);
-    return state && state->latest && m_alarmEngine.matches(*state->latest, state->rule);
+    return state && state->latest && m_alarmEngine.matches(*state->latest, state->rule)
+        && (state->rule.delayMs == 0 || (state->violationSince.isValid()
+            && state->violationSince.msecsTo(state->latest->timestamp) >= state->rule.delayMs));
 }
 
 const std::optional<TelemetrySample> &MonitoringService::lastSample(const QString &key) const
@@ -218,6 +220,7 @@ void MonitoringService::stop()
 {
     if (m_device.state.monitoringActive) {
         m_device.state.monitoringActive = false;
+        resetPending();
         m_transport->stop();
         emit connectionChanged();
     }
@@ -226,12 +229,15 @@ void MonitoringService::stop()
 bool MonitoringService::setAlarmRule(const AlarmRule &alarmRule)
 {
     const auto &key = alarmRule.metricKey;
-    if (key.trimmed().isEmpty() || !std::isfinite(alarmRule.threshold))
+    if (key.trimmed().isEmpty() || !std::isfinite(alarmRule.threshold)
+        || !std::isfinite(alarmRule.hysteresis) || alarmRule.hysteresis < 0 || alarmRule.delayMs < 0)
         return false;
     const auto *existing = channel(key);
     if (existing && existing->rule.operation == alarmRule.operation
         && existing->rule.threshold == alarmRule.threshold
         && existing->rule.severity == alarmRule.severity
+        && existing->rule.hysteresis == alarmRule.hysteresis
+        && existing->rule.delayMs == alarmRule.delayMs
         && existing->rule.enabled == alarmRule.enabled)
         return true;
 
@@ -242,11 +248,12 @@ bool MonitoringService::setAlarmRule(const AlarmRule &alarmRule)
     }
 
     m_channels[key].rule = alarmRule;
+    m_channels[key].violationSince = {};
     emit alarmRuleChanged();
     if (const auto sample = lastSample(key))
-        evaluateAlarm(*sample);
+        evaluateAlarm(*sample, true);
     else if (!alarmRule.enabled && currentAlarm(key))
-        m_telemetryWriter->enqueueAlarm(AlarmWrite{deviceId(), key, std::nullopt, {}});
+        m_telemetryWriter->enqueueAlarm(AlarmWrite{deviceId(), key, std::nullopt, {}, QDateTime::currentDateTimeUtc()});
     return true;
 }
 
@@ -255,7 +262,7 @@ void MonitoringService::acknowledgeAlarm(const QString &key)
     const auto alarm = currentAlarm(key);
     if (alarm && alarm->state == AlarmState::Active)
         m_telemetryWriter->enqueueAlarm(
-            AlarmWrite{deviceId(), alarm->metricKey, std::nullopt, alarm->id});
+            AlarmWrite{deviceId(), alarm->metricKey, std::nullopt, alarm->id, QDateTime::currentDateTimeUtc()});
 }
 
 void MonitoringService::onTelemetryReceived(const TelemetrySample &sample)
@@ -277,9 +284,9 @@ void MonitoringService::onTelemetryReceived(const TelemetrySample &sample)
     if (state.samples.size() > m_capacity)
         state.samples.removeFirst();
     ++state.count;
-    emit sampleAccepted(sample);
-    if (alarmRule(sample.metricKey).enabled || currentAlarm(sample.metricKey))
+    if (state.rule.enabled || state.alarm)
         evaluateAlarm(sample);
+    emit sampleAccepted(sample);
 }
 
 void MonitoringService::onDeviceStatusChanged(DeviceStatus status)
@@ -288,15 +295,43 @@ void MonitoringService::onDeviceStatusChanged(DeviceStatus status)
         return;
     }
 
+    if (status != DeviceStatus::Online)
+        resetPending();
     m_device.state.status = status;
     emit statusChanged(status);
 }
 
-void MonitoringService::evaluateAlarm(const TelemetrySample &sample)
+void MonitoringService::resetPending()
 {
-    const auto rule = alarmRule(sample.metricKey);
+    for (auto &state : m_channels)
+        state.violationSince = {};
+}
+
+void MonitoringService::evaluateAlarm(const TelemetrySample &sample, bool ruleEdited)
+{
+    auto &state = m_channels[sample.metricKey];
+    const auto &rule = state.rule;
+    const auto time = ruleEdited ? QDateTime::currentDateTimeUtc() : sample.timestamp;
+    auto evaluation = m_alarmEngine.evaluate(sample, rule);
+    if (!evaluation) {
+        state.violationSince = {};
+        // No write inside the dead band. An earlier raise may still be queued.
+        if (!m_alarmEngine.clears(sample, rule))
+            return;
+    } else {
+        if (rule.delayMs > 0) {
+            // A settings change cannot turn old samples into a sustained violation.
+            if (ruleEdited || !time.isValid())
+                return;
+            if (!state.violationSince.isValid() || time < state.violationSince)
+                state.violationSince = time;
+            if (state.violationSince.msecsTo(time) < rule.delayMs)
+                return;
+        }
+        evaluation->raisedAt = time;
+    }
     m_telemetryWriter->enqueueAlarm(
-        AlarmWrite{deviceId(), sample.metricKey, m_alarmEngine.evaluate(sample, rule), {}});
+        AlarmWrite{deviceId(), sample.metricKey, evaluation, {}, time});
 }
 
 void MonitoringService::onAlarmPersisted(const Alarm &alarm)

@@ -100,6 +100,7 @@ public:
     double currentValue() const;
     QVariantList series() const;
     void setRuleEnabled(bool enabled);
+    Q_INVOKABLE bool configureRule(double hysteresis, int delayMs, int severity, int comparison);
     QString deviceAlarmState() const;
     bool anyAlarmActive() const { return m_monitoringService->anyAlarmActive(); }
 

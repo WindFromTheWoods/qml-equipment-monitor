@@ -34,6 +34,15 @@ struct Alarm {
     AlarmSeverity severity{AlarmSeverity::Warning}; ///< Operational severity.
     AlarmState state{AlarmState::Active}; ///< Current lifecycle state.
     QDateTime raisedAt; ///< UTC time at which the alarm was raised.
+    QDateTime acknowledgedAt{};
+    QDateTime resolvedAt{};
+
+    // Legacy resolved events may not have a recorded end time.
+    qint64 durationMs(const QDateTime &now = QDateTime::currentDateTimeUtc()) const
+    {
+        const auto end = state == AlarmState::Resolved ? resolvedAt : now;
+        return raisedAt.isValid() && end.isValid() ? qMax<qint64>(0, raisedAt.msecsTo(end)) : -1;
+    }
 };
 
 } // namespace equipment

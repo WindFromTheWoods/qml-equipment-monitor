@@ -103,6 +103,8 @@ if(EQUIPMENT_WITH_MQTT)
 endif()
 
 qt_add_library(equipment_presentation STATIC
+    src/presentation/AlarmHistoryViewModel.cpp
+    src/presentation/AlarmHistoryViewModel.h
     src/presentation/HistoryViewModel.cpp
     src/presentation/HistoryViewModel.h
     src/presentation/DeviceListModel.cpp
@@ -159,6 +161,8 @@ set(dashboard_qml_files
     src/presentation/qml/components/DeviceManagement.qml
     src/presentation/qml/components/StatusCard.qml
     src/presentation/qml/components/TemperatureChart.qml
+    src/presentation/qml/components/AlarmHistory.qml
+    src/presentation/qml/components/AlarmSettings.qml
     src/presentation/qml/components/AlarmPanel.qml
     src/presentation/qml/components/MonitoringControls.qml
     src/presentation/qml/controls/AppButton.qml

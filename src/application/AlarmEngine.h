@@ -31,6 +31,9 @@ public:
         const TelemetrySample &sample,
         const AlarmRule &rule) const;
 
+    /** True when a previously active alarm should resolve. */
+    bool clears(const TelemetrySample &sample, const AlarmRule &rule) const;
+
     /**
      * @brief Creates an active alarm when a sample satisfies a rule.
      * @param sample Telemetry measurement to inspect.

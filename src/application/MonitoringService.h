@@ -164,7 +164,8 @@ private:
      * @brief Updates the current alarm lifecycle for a sample.
      * @param sample Latest accepted telemetry sample.
      */
-    void evaluateAlarm(const TelemetrySample &sample);
+    void evaluateAlarm(const TelemetrySample &sample, bool ruleEdited = false);
+    void resetPending();
 
     /**
      * @brief Publishes the alarm change only after a successful save.
@@ -182,6 +183,7 @@ private:
     AlarmEngine m_alarmEngine; ///< Stateless threshold evaluation service.
     struct Channel {
         AlarmRule rule;
+        QDateTime violationSince;
         std::optional<TelemetrySample> latest;
         QList<TelemetrySample> samples;
         qint64 count{0};

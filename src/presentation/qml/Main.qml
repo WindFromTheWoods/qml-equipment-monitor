@@ -24,6 +24,17 @@ ApplicationWindow {
     required property var deviceModel
     required property var deviceManager
     required property var historyViewModel
+    required property var alarmHistory
+    AlarmHistory {
+        id: journal
+        history: root.alarmHistory
+        devices: root.deviceModel
+    }
+    AlarmSettings {
+        id: settings
+        device: root.viewModel
+        metric: root.metric
+    }
     property bool showingHistory: false
 
     DeviceManagement {
@@ -65,7 +76,9 @@ ApplicationWindow {
 
             Text {
                 Layout.fillWidth: true
-                text: "EQUIPMENT MONITOR"
+                Layout.minimumWidth: 0
+                elide: Text.ElideRight
+                text: root.width < 1020 ? "MONITOR" : "EQUIPMENT MONITOR"
                 color: Theme.primaryText
                 font.pixelSize: 16
                 font.weight: Font.DemiBold
@@ -78,6 +91,14 @@ ApplicationWindow {
                 tone: root.showingHistory ? AppButton.Primary : AppButton.Outline
                 text: root.showingHistory ? "Live dashboard" : "History"
                 onClicked: root.showingHistory = !root.showingHistory
+            }
+
+            AppButton {
+                objectName: "alarmHistoryButton"
+                Layout.preferredHeight: 34
+                tone: AppButton.Outline
+                text: "Alarms"
+                onClicked: journal.open()
             }
 
             AppButton {
@@ -330,6 +351,7 @@ ApplicationWindow {
                     monitoringActive: root.viewModel.monitoringActive
                     threshold: root.viewModel.alarmThreshold
                     metric: root.metric
+                    onSettingsRequested: settings.open()
                     onRuleToggled: enabled => root.viewModel.ruleEnabled = enabled
                     onThresholdEdited: (value) => root.viewModel.alarmThreshold = value
                     onStartRequested: root.viewModel.startMonitoring()

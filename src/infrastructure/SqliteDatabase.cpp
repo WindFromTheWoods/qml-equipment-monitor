@@ -250,7 +250,15 @@ bool SqliteDatabase::migrate(QString *errorMessage)
                        "CHECK(mqtt_port BETWEEN 1 AND 65535)"),
         QStringLiteral("ALTER TABLE devices ADD COLUMN mqtt_username TEXT NOT NULL DEFAULT ''"),
     };
-    const QList<QStringList> migrations{initialSchema, retentionIndex, configuration, mqtt};
+    const QStringList alarmHistory{
+        QStringLiteral("ALTER TABLE alarms ADD COLUMN acknowledged_at_utc TEXT"),
+        QStringLiteral("ALTER TABLE alarms ADD COLUMN resolved_at_utc TEXT"),
+        QStringLiteral("ALTER TABLE alarm_rules ADD COLUMN hysteresis REAL NOT NULL DEFAULT 0 CHECK(hysteresis >= 0)"),
+        QStringLiteral("ALTER TABLE alarm_rules ADD COLUMN delay_ms INTEGER NOT NULL DEFAULT 0 CHECK(delay_ms >= 0)"),
+        QStringLiteral("CREATE INDEX idx_alarm_history ON alarms(raised_at_utc DESC, id DESC)"),
+        QStringLiteral("CREATE INDEX idx_alarm_device_history ON alarms(device_id, raised_at_utc DESC, id DESC)"),
+    };
+    const QList<QStringList> migrations{initialSchema, retentionIndex, configuration, mqtt, alarmHistory};
     if (currentVersion >= migrations.size()) {
         return true;
     }

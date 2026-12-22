@@ -9,6 +9,7 @@ Rectangle {
     required property bool ruleEnabled
 
     required property var metric
+    signal settingsRequested()
     signal ruleToggled(bool enabled)
     signal thresholdEdited(real value)
     signal startRequested()
@@ -27,10 +28,19 @@ Rectangle {
             Layout.fillWidth: true
             Text {
                 Layout.fillWidth: true
-                text: "ALARM THRESHOLD"
+                text: "THRESHOLD"
                 color: Theme.primaryText
                 font.pixelSize: 12
                 font.weight: Font.DemiBold
+            }
+            AppButton {
+                objectName: "alarmSettingsButton"
+                Layout.preferredHeight: 26
+                horizontalPadding: 9
+                font.pixelSize: 12
+                text: "Rule settings"
+                tone: AppButton.Quiet
+                onClicked: controls.settingsRequested()
             }
             AppButton {
                 objectName: "ruleToggle"
@@ -48,7 +58,7 @@ Rectangle {
             objectName: "thresholdInput"
             id: input
             Layout.fillWidth: true
-            readonly property int scale: ["temperature", "rpm"].includes(controls.metric.key) ? 1 : 100
+            scale: ["temperature", "rpm"].includes(controls.metric.key) ? 1 : 100
             from: -100000000
             to: 100000000
             suffix: controls.metric.unit
@@ -61,7 +71,6 @@ Rectangle {
                 notation: DoubleValidator.StandardNotation
                 locale: input.locale.name
             }
-            textFromValue: (number, locale) => Number(number / input.scale).toLocaleString(locale, "f", input.scale === 1 ? 0 : 2)
             valueFromText: (text, locale) => Math.round(Number.fromLocaleString(locale, text) * input.scale)
             onValueModified: {
                 controls.thresholdEdited(value / scale)

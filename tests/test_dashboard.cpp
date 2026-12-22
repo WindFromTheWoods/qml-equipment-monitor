@@ -8,6 +8,7 @@
 #include "infrastructure/SqliteTelemetryRepository.h"
 #include "presentation/DeviceListModel.h"
 #include "presentation/HistoryViewModel.h"
+#include "presentation/AlarmHistoryViewModel.h"
 
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
@@ -77,8 +78,12 @@ void TestDashboard::switchesLiveDevicesAndRoutesCommands()
         return SqliteTelemetryRepository::readPage(path, filter);
     });
     HistoryViewModel history(historyService);
+    AlarmHistoryViewModel alarmHistory([path](const AlarmFilter &filter) {
+        return SqliteAlarmRepository::readPage(path, filter);
+    });
     QQmlApplicationEngine engine;
     engine.setInitialProperties({{QStringLiteral("deviceModel"), QVariant::fromValue(&model)},
+                                 {QStringLiteral("alarmHistory"), QVariant::fromValue(&alarmHistory)},
                                  {QStringLiteral("historyViewModel"), QVariant::fromValue(&history)},
                                  {QStringLiteral("deviceManager"), QVariant::fromValue(&manager)}});
     engine.loadFromModule(QStringLiteral("EquipmentMonitor"), QStringLiteral("Main"));
@@ -163,6 +168,25 @@ void TestDashboard::switchesLiveDevicesAndRoutesCommands()
     QCOMPARE(rules.rule(devices[0]->deviceId(), "pressure")->threshold, 3.76);
     QVERIFY(click("acknowledgeButton"));
     QTRY_VERIFY(devices[0]->alarmAcknowledged());
+    QVERIFY(click("alarmSettingsButton"));
+    QTRY_VERIFY(find("hysteresisField"));
+    QVERIFY(find("hysteresisField")->setProperty("text", QStringLiteral("1")));
+    QVERIFY(find("delayField")->setProperty("text", QStringLiteral("2")));
+    QVERIFY(click("saveAlarmRule"));
+    QCOMPARE(rules.rule(devices[0]->deviceId(), "pressure")->delayMs, 2000);
+    QCOMPARE(rules.rule(devices[0]->deviceId(), "pressure")->hysteresis, 1.);
+    QVERIFY(click("alarmHistoryButton"));
+    QTRY_VERIFY(find("alarmList") && alarmHistory.entries().size() >= 3);
+    QVERIFY(click("allAlarmDevices"));
+    QTRY_COMPARE(alarmHistory.entries().size(), 2);
+    QVERIFY(find("journalStatus")->setProperty("currentIndex", 2));
+    QVERIFY(click("journalSearch"));
+    QTRY_COMPARE(alarmHistory.entries().size(), 1);
+    QCOMPARE(alarmHistory.entries().first().toMap()["metric"].toString(), "Pressure");
+    QVERIFY(find("journalFrom")->setProperty("text", QStringLiteral("invalid")));
+    QVERIFY(click("journalSearch"));
+    QVERIFY(!alarmHistory.errorMessage().isEmpty());
+    QVERIFY(click("closeJournal"));
     QVERIFY(click("live_temperature"));
     QVERIFY(devices[0]->alarmActive());
     QVERIFY(!devices[0]->alarmAcknowledged());

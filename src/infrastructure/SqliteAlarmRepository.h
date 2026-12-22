@@ -6,6 +6,7 @@
 #pragma once
 
 #include "application/IAlarmRepository.h"
+#include "domain/AlarmHistory.h"
 
 namespace equipment {
 
@@ -32,6 +33,9 @@ public:
         const QUuid &deviceId,
         const QString &metricKey,
         QString *errorMessage = nullptr) const override;
+
+    // Open and release the reader on the calling worker thread.
+    static AlarmPage readPage(const QString &path, const AlarmFilter &filter);
 
 private:
     SqliteDatabase *m_database; ///< Non-owning database wrapper pointer.
