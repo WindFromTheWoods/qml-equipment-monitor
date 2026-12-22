@@ -11,7 +11,25 @@ HistoryViewModel::HistoryViewModel(HistoryService &service, QObject *parent)
 void HistoryViewModel::load(const QUuid &deviceId, const QString &metricKey,
                             const QDateTime &from, const QDateTime &until, int limit)
 {
-    m_filter = {deviceId, metricKey, from, until, limit, std::nullopt};
+    start({deviceId, metricKey, from, until, limit, std::nullopt});
+}
+
+void HistoryViewModel::loadChart(const QUuid &deviceId, const QString &metricKey,
+                                 const QString &unit, const QDateTime &from, const QDateTime &until)
+{
+    TelemetryFilter filter;
+    filter.deviceId = deviceId;
+    filter.metricKey = metricKey;
+    filter.from = from;
+    filter.until = until;
+    filter.chart = true;
+    filter.unit = unit;
+    start(filter);
+}
+
+void HistoryViewModel::start(TelemetryFilter filter)
+{
+    m_filter = filter;
     m_current.reset();
     m_next.reset();
     m_previous.clear();

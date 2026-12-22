@@ -224,6 +224,26 @@ stored. Only temperature feeds the chart and alarm rule.
 - Alarm operations are processed in order against committed repository state; stale acknowledgement requests are ignored.
 - Configuration reads and edits, startup history reads and the controlled shutdown flush remain synchronous.
 
+### History dashboard
+
+Open **History** in the header and choose a device in the sidebar. Select
+temperature, humidity or voltage and a rolling 1h, 24h, 7d or 30d window.
+The simulator publishes temperature only. The chart uses local time and
+the current enabled temperature alarm threshold. Historical rule changes
+are not reconstructed.
+
+Scroll over the plot to zoom around the pointer, drag horizontally to pan,
+or use the zoom buttons. **Fit data** focuses on the first and last visible
+measurements. **Reset** returns to the latest selected preset. **Refresh**
+updates a preset to now or rereads a custom window in place.
+
+For each visible window the worker streams matching SQLite rows in chronological
+order. It calculates the statistics over all matching readings and keeps the
+first, lowest, highest and last reading in each of 300 time buckets, removing
+duplicates. QML receives at most 1,200 points. Hover shows a retained reading.
+Zooming requests fresh detail from storage. Live monitoring continues in the
+background.
+
 ### Telemetry history API
 
 The root window exposes `historyViewModel` for QML consumers. Call

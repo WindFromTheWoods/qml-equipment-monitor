@@ -7,6 +7,7 @@
 #include "infrastructure/SqliteDeviceRepository.h"
 #include "infrastructure/SqliteTelemetryRepository.h"
 #include "presentation/DeviceListModel.h"
+#include "presentation/HistoryViewModel.h"
 
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
@@ -72,8 +73,13 @@ void TestDashboard::switchesLiveDevicesAndRoutesCommands()
         devices[i]->setAlarmThreshold(thresholds[i]);
     }
     DeviceManager manager(fleet, model);
+    HistoryService historyService([path](const TelemetryFilter &filter) {
+        return SqliteTelemetryRepository::readPage(path, filter);
+    });
+    HistoryViewModel history(historyService);
     QQmlApplicationEngine engine;
     engine.setInitialProperties({{QStringLiteral("deviceModel"), QVariant::fromValue(&model)},
+                                 {QStringLiteral("historyViewModel"), QVariant::fromValue(&history)},
                                  {QStringLiteral("deviceManager"), QVariant::fromValue(&manager)}});
     engine.loadFromModule(QStringLiteral("EquipmentMonitor"), QStringLiteral("Main"));
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
@@ -92,6 +98,46 @@ void TestDashboard::switchesLiveDevicesAndRoutesCommands()
         return item ? item->property(property) : QVariant{};
     };
 
+    const auto now = QDateTime::currentDateTimeUtc();
+    QVERIFY(telemetry.saveBatch({
+        {devices[0]->deviceId(), "temperature", 22, "\u00b0C", now.addSecs(-1800)},
+        {devices[0]->deviceId(), "temperature", 56, "\u00b0C", now.addSecs(-600)},
+        {devices[1]->deviceId(), "humidity", 62, "%", now.addSecs(-300)}}));
+    QVERIFY(click("historyToggle"));
+    QTRY_COMPARE(read("historySamples", "text").toString(), QStringLiteral("2"));
+    QCOMPARE(read("historyChart", "threshold").toDouble(), 40.);
+    QVERIFY(read("historyChart", "ruleEnabled").toBool());
+    QVERIFY(click("range_1h"));
+    QTRY_COMPARE(read("historyChart", "series").toList().size(), 2);
+    auto *plot = find("historyPlot");
+    QVERIFY(plot);
+    QTRY_VERIFY(plot->width() > 200);
+    const auto center = plot->mapToScene(plot->boundingRect().center()).toPoint();
+    const auto beforePan = read("historyChart", "from").toDouble();
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, center);
+    QTest::mouseMove(window, center + QPoint(60, 0), 30);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, center + QPoint(60, 0));
+    QTRY_VERIFY(read("historyChart", "from").toDouble() < beforePan);
+    const auto shifted = read("historyChart", "from").toDouble();
+    QVERIFY(click("refreshHistory"));
+    QCOMPARE(read("historyChart", "from").toDouble(), shifted);
+    QVERIFY(click("resetHistory"));
+    QTRY_COMPARE(read("historyChart", "series").toList().size(), 2);
+    QVERIFY(click("zoomIn"));
+    QTRY_COMPARE(read("historyChart", "span").toDouble(), 1800000.);
+    QTRY_VERIFY(!history.loading() && !read("historyDashboard", "pending").toBool());
+    QVERIFY(click("zoomOut"));
+    QTRY_COMPARE(read("historyChart", "series").toList().size(), 2);
+    QVERIFY(click("metric_humidity"));
+    QTRY_COMPARE(read("historySamples", "text").toString(), QStringLiteral("0"));
+    QVERIFY(!read("historyChart", "ruleEnabled").toBool());
+    QVERIFY(click("deviceSelector1"));
+    QTRY_COMPARE(read("historyAverage", "text").toString(), QStringLiteral("62.00 %"));
+    QVERIFY(click("fitHistory"));
+    QTRY_COMPARE(read("historyChart", "series").toList().size(), 1);
+    QCOMPARE(read("historyChart", "span").toDouble(), 1000.);
+    QVERIFY(click("deviceSelector0"));
+    QVERIFY(click("historyToggle"));
     fleet.start();
     QTRY_VERIFY(find("deviceSelector2") && find("temperatureChart"));
     QTRY_VERIFY(devices[0]->alarmActive() && devices[1]->alarmActive());

@@ -19,6 +19,48 @@ class HistoryTest : public QObject {
     const QDateTime start = QDateTime::fromMSecsSinceEpoch(1700000000000, QTimeZone::UTC);
 
 private slots:
+    void boundedChartPreservesSpikes()
+    {
+        SqliteDatabase db(QStringLiteral(":memory:"));
+        QVERIFY(db.open());
+        SqliteTelemetryRepository repo(&db);
+        QList<TelemetrySample> rows;
+        constexpr int count = 300000;
+        rows.reserve(count);
+        for (int i = 0; i < count; ++i) {
+            const double value = i == 502 ? 110 : i == 503 ? -10 : 50;
+            rows.append(TelemetrySample{a, QStringLiteral("temp"), value,
+                                        QStringLiteral("C"), start.addMSecs(i)});
+        }
+        QVERIFY(repo.saveBatch(rows));
+        QVERIFY(repo.save({a, "temp", 150, "F", start}));
+        TelemetryFilter filter;
+        filter.chart = true;
+        filter.deviceId = a;
+        filter.metricKey = "temp";
+        filter.unit = "C";
+        filter.from = start;
+        filter.until = start.addMSecs(count);
+        const auto page = repo.history(filter);
+        QVERIFY2(page.error.isEmpty(), qPrintable(page.error));
+        QCOMPARE(page.statistics.size(), 1);
+        const auto &summary = page.statistics.first();
+        QCOMPARE(summary.count, count);
+        QCOMPARE(summary.minimum, -10.);
+        QCOMPARE(summary.maximum, 110.);
+        QCOMPARE(summary.average, 50.);
+        QVERIFY(!page.next);
+        QVERIFY(page.samples.size() <= 4 * TelemetryFilter::chartBuckets);
+        QVERIFY(page.samples.size() >= 4);
+        QCOMPARE(page.samples.first().timestamp, start);
+        QCOMPARE(page.samples[1].value, 110.);
+        QCOMPARE(page.samples[2].value, -10.);
+        QCOMPARE(page.samples.last().timestamp, start.addMSecs(count - 1));
+        filter.from = start.addMSecs(500);
+        filter.until = start.addMSecs(510);
+        QCOMPARE(repo.history(filter).samples.size(), 10);
+    }
+
     void filtersAndStatistics()
     {
         SqliteDatabase db(QStringLiteral(":memory:"));

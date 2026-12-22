@@ -22,6 +22,10 @@ struct TelemetryFilter {
     QDateTime until;     // Exclusive.
     int limit{200};
     std::optional<TelemetryCursor> cursor;
+    // Chart mode requires a bounded range and a single series, without pagination.
+    bool chart{false};
+    QString unit{};
+    static constexpr int chartBuckets = 300;
 };
 
 } // namespace equipment

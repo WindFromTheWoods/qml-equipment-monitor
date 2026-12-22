@@ -23,7 +23,8 @@ ApplicationWindow {
 
     required property var deviceModel
     required property var deviceManager
-    property var historyViewModel
+    required property var historyViewModel
+    property bool showingHistory: false
 
     DeviceManagement {
         id: management
@@ -68,6 +69,14 @@ ApplicationWindow {
                 font.pixelSize: 16
                 font.weight: Font.DemiBold
                 font.letterSpacing: 1.1
+            }
+
+            AppButton {
+                objectName: "historyToggle"
+                Layout.preferredHeight: 34
+                tone: root.showingHistory ? AppButton.Primary : AppButton.Outline
+                text: root.showingHistory ? "Live dashboard" : "History"
+                onClicked: root.showingHistory = !root.showingHistory
             }
 
             AppButton {
@@ -171,7 +180,16 @@ ApplicationWindow {
             Layout.minimumWidth: 0
             active: root.viewModel !== null
             visible: active
-            sourceComponent: Dashboard {}
+            sourceComponent: root.showingHistory ? historyPage : livePage
+        }
+    }
+
+    Component { id: livePage; Dashboard {} }
+    Component {
+        id: historyPage
+        HistoryDashboard {
+            device: root.viewModel
+            history: root.historyViewModel
         }
     }
 

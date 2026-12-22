@@ -31,6 +31,8 @@ public:
     Q_INVOKABLE void load(const QUuid &deviceId, const QString &metricKey,
                           const QDateTime &from, const QDateTime &until, int limit = 200);
     Q_INVOKABLE void nextPage();
+    Q_INVOKABLE void loadChart(const QUuid &deviceId, const QString &metricKey,
+                               const QString &unit, const QDateTime &from, const QDateTime &until);
     Q_INVOKABLE void previousPage();
 
 signals:
@@ -38,6 +40,7 @@ signals:
 
 private:
     enum class Direction { First, Next, Previous };
+    void start(TelemetryFilter filter);
     void request(Direction direction, std::optional<TelemetryCursor> cursor);
     void accept(const TelemetryPage &page);
 

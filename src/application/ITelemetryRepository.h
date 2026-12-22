@@ -24,7 +24,7 @@ public:
     /** @brief Destroys the telemetry repository interface. */
     virtual ~ITelemetryRepository() = default;
 
-    /** Read newest first. Reuse the same filter with the returned cursor for subsequent pages. */
+    /** Read newest first with a cursor, or one chronological, downsampled chart window. */
     [[nodiscard]] virtual TelemetryPage history(const TelemetryFilter &filter) const = 0;
 
     /**

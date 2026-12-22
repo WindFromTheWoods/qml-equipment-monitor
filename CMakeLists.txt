@@ -154,6 +154,8 @@ endforeach()
 set(dashboard_qml_files
     src/presentation/qml/Main.qml
     src/presentation/qml/components/DeviceSidebar.qml
+    src/presentation/qml/components/HistoryDashboard.qml
+    src/presentation/qml/components/HistoryChart.qml
     src/presentation/qml/components/DeviceManagement.qml
     src/presentation/qml/components/StatusCard.qml
     src/presentation/qml/components/TemperatureChart.qml
