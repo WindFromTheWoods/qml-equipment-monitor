@@ -5,6 +5,7 @@
 
 #include "application/MonitoringService.h"
 #include "infrastructure/AsyncTelemetryWriter.h"
+#include "infrastructure/MqttMessages.h"
 #include "infrastructure/SqliteAlarmRepository.h"
 #include "infrastructure/SqliteAlarmRuleRepository.h"
 #include "infrastructure/SqliteDatabase.h"
@@ -43,7 +44,7 @@ public:
     /** @brief Marks the fake transport offline. */
     void stop() override
     {
-        emit statusChanged(DeviceStatus::Offline);
+        emit statusChanged(DeviceStatus::Disconnected);
     }
 
     /**
@@ -109,6 +110,44 @@ class TestSqlitePersistence final : public QObject {
     Q_OBJECT
 
 private slots:
+    /** @brief Keeps additional MQTT metrics in storage and out of the temperature series. */
+    void storesMqttMetrics()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = directory.filePath(QStringLiteral("mqtt.sqlite"));
+        QString error;
+        SqliteDatabase database(path);
+        QVERIFY2(database.open(&error), qPrintable(error));
+        SqliteTelemetryRepository telemetry(&database);
+        SqliteAlarmRepository alarms(&database);
+        AsyncTelemetryWriter writer(path);
+        QVERIFY2(writer.start(&error), qPrintable(error));
+        FakeTransport transport;
+        auto config = testDevice(QUuid::createUuid());
+        config.transportType = TransportType::MQTT;
+        MonitoringService service(&transport, &writer, &telemetry, &alarms, config, temperatureRule());
+        TelemetryViewModel view(&service);
+        service.start();
+        MqttMessages decoder(config.id);
+        const auto frame = QStringLiteral(
+            "{\"device_id\":\"%1\",\"timestamp\":\"%2\",\"sequence\":0,"
+            "\"metrics\":{\"temperature\":76.4,\"humidity\":34.2,\"voltage\":12.1}}")
+            .arg(config.id.toString(QUuid::WithoutBraces), QDateTime::currentDateTimeUtc().toString(Qt::ISODate))
+            .toUtf8();
+        const auto samples = decoder.telemetry(frame);
+        QCOMPARE(samples.size(), 3);
+        for (const auto &sample : samples) {
+            transport.publish(sample);
+        }
+        QVERIFY2(writer.flush(&error), qPrintable(error));
+        for (const auto &sample : samples) {
+            QCOMPARE(telemetry.sampleCount(config.id, sample.metricKey), 1);
+        }
+        QCOMPARE(view.currentTemperature(), 76.4);
+        QCOMPARE(view.sampleCount(), 1);
+    }
+
     /** @brief Checks receipt times for matching live samples and rejects disabled sources. */
     void tracksLiveReceiptsForEnabledDevicesOnly();
 
@@ -153,7 +192,7 @@ void TestSqlitePersistence::tracksLiveReceiptsForEnabledDevicesOnly()
     MonitoringService service(&transport, &writer, &telemetry, &alarms, config, temperatureRule());
     QVERIFY(service.device().config.enabled);
     QCOMPARE(service.device().config.transportType, TransportType::Simulator);
-    QCOMPARE(service.device().state.status, DeviceStatus::Offline);
+    QCOMPARE(service.device().state.status, DeviceStatus::Disconnected);
     service.start();
     QCOMPARE(service.device().state.status, DeviceStatus::Online);
     const auto oldTime = QDateTime::currentDateTimeUtc().addDays(-1);
@@ -169,7 +208,7 @@ void TestSqlitePersistence::tracksLiveReceiptsForEnabledDevicesOnly()
     QCOMPARE(seen.timeSpec(), Qt::UTC);
     QVERIFY(seen >= before && seen <= QDateTime::currentDateTimeUtc());
     service.stop();
-    QCOMPARE(service.device().state.status, DeviceStatus::Offline);
+    QCOMPARE(service.device().state.status, DeviceStatus::Disconnected);
     QCOMPARE(service.device().state.lastSeen, seen);
     QCOMPARE(service.device().config.description, config.description);
 
@@ -199,6 +238,7 @@ void TestSqlitePersistence::upgradesExistingDatabase_data()
     QTest::addColumn<int>("version");
     QTest::newRow("version 1") << 1;
     QTest::newRow("version 2") << 2;
+    QTest::newRow("version 3") << 3;
 }
 
 void TestSqlitePersistence::upgradesExistingDatabase()
@@ -228,8 +268,14 @@ void TestSqlitePersistence::upgradesExistingDatabase()
         QVERIFY2(database.open(&error), qPrintable(error));
         QSqlQuery query(database.connection());
         // Recreate a pre-configuration schema in the temporary database.
-        QVERIFY(query.exec(QStringLiteral("DROP TABLE alarm_rules")));
-        QVERIFY(query.exec(QStringLiteral("DROP TABLE devices")));
+        if (version < 3) {
+            QVERIFY(query.exec(QStringLiteral("DROP TABLE alarm_rules")));
+            QVERIFY(query.exec(QStringLiteral("DROP TABLE devices")));
+        } else {
+            for (const auto *column : {"mqtt_host", "mqtt_port", "mqtt_username"}) {
+                QVERIFY(query.exec(QStringLiteral("ALTER TABLE devices DROP COLUMN ") + column));
+            }
+        }
         if (version == 1) {
             QVERIFY(query.exec(QStringLiteral("DROP INDEX idx_telemetry_time")));
         }
@@ -246,7 +292,7 @@ void TestSqlitePersistence::upgradesExistingDatabase()
         QSqlQuery query(database.connection());
         QVERIFY(query.exec(QStringLiteral("SELECT MAX(version) FROM schema_migrations")));
         QVERIFY(query.next());
-        QCOMPARE(query.value(0).toInt(), 3);
+        QCOMPARE(query.value(0).toInt(), 4);
         QVERIFY(query.exec(QStringLiteral("PRAGMA index_info(idx_telemetry_time)")));
         QVERIFY(query.next());
         QCOMPARE(query.value(2).toString(), QStringLiteral("timestamp_utc"));
@@ -326,6 +372,7 @@ void TestSqlitePersistence::persistsDeviceConfigurationAndRules()
         config.name = QStringLiteral("Operator's pump");
         config.transportType = TransportType::MQTT;
         config.enabled = false;
+        config.mqtt = {QStringLiteral("sensor.local"), 2883, QStringLiteral("operator")};
         QVERIFY2(devices.save(config, &error), qPrintable(error));
         rule.threshold = 62.5;
         rule.operation = ComparisonOperation::LessThanOrEqual;
@@ -347,6 +394,7 @@ void TestSqlitePersistence::persistsDeviceConfigurationAndRules()
         QCOMPARE(device.description, config.description);
         QCOMPARE(device.transportType, config.transportType);
         QCOMPARE(device.enabled, config.enabled);
+        QVERIFY(device.mqtt == config.mqtt);
         const auto restored = rules.rule(device.id, rule.metricKey);
         QVERIFY(restored.has_value());
         QCOMPARE(restored->id, ruleId);

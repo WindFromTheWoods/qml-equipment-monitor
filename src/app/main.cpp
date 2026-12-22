@@ -4,6 +4,7 @@
  */
 
 #include "app/DeviceFleet.h"
+#include "app/DeviceManager.h"
 #include "infrastructure/AsyncTelemetryWriter.h"
 #include "infrastructure/SqliteAlarmRepository.h"
 #include "infrastructure/SqliteAlarmRuleRepository.h"
@@ -98,6 +99,7 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
     equipment::DeviceListModel deviceModel(fleet.devices());
+    equipment::DeviceManager deviceManager(fleet, deviceModel);
     QObject::connect(
         &telemetryWriter,
         &equipment::ITelemetryWriter::persistenceError,
@@ -119,6 +121,7 @@ int main(int argc, char *argv[])
     }
 
     QVariantMap initialProperties{
+        {QStringLiteral("deviceManager"), QVariant::fromValue(&deviceManager)},
         {QStringLiteral("deviceModel"), QVariant::fromValue(&deviceModel)},
         {QStringLiteral("lightTheme"), preferences.value(themeKey, false).toBool()},
     };
@@ -167,6 +170,11 @@ int main(int argc, char *argv[])
             }
         });
     }
+    QObject::connect(&application, &QCoreApplication::aboutToQuit, &deviceModel, [&fleet] {
+        fleet.stop();
+    });
+    QObject::connect(&application, &QCoreApplication::aboutToQuit,
+                     &deviceManager, &equipment::DeviceManager::cancelTest);
     fleet.start();
 
     return application.exec();

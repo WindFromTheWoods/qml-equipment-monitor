@@ -27,15 +27,15 @@ class TelemetryViewModel final : public QObject {
     /** @brief Stable device UUID used to associate history and configuration. */
     Q_PROPERTY(QUuid deviceId READ deviceId CONSTANT)
     /** @brief Display name shown in the device selector. */
-    Q_PROPERTY(QString deviceName READ deviceName CONSTANT)
+    Q_PROPERTY(QString deviceName READ deviceName NOTIFY configurationChanged)
     /** @brief Equipment category shown in the device tooltip. */
-    Q_PROPERTY(QString deviceType READ deviceType CONSTANT)
+    Q_PROPERTY(QString deviceType READ deviceType NOTIFY configurationChanged)
     /** @brief Description supplied by the device catalog. */
-    Q_PROPERTY(QString description READ description CONSTANT)
+    Q_PROPERTY(QString description READ description NOTIFY configurationChanged)
     /** @brief Name of the configured telemetry transport. */
-    Q_PROPERTY(QString transportType READ transportType CONSTANT)
+    Q_PROPERTY(QString transportType READ transportType NOTIFY configurationChanged)
     /** @brief Indicates whether configuration allows this device to start monitoring. */
-    Q_PROPERTY(bool deviceEnabled READ deviceEnabled CONSTANT)
+    Q_PROPERTY(bool deviceEnabled READ deviceEnabled NOTIFY configurationChanged)
 
     /** @brief UTC reception time of the latest live sample of any metric. */
     Q_PROPERTY(QDateTime lastSeen READ lastSeen NOTIFY lastSeenChanged)
@@ -54,6 +54,10 @@ class TelemetryViewModel final : public QObject {
 
     /** @brief Indicates whether the device transport is online. */
     Q_PROPERTY(bool online READ online NOTIFY statusChanged)
+    /** @brief Whether Stop is available, even while data is missing. */
+    Q_PROPERTY(bool monitoringActive READ monitoringActive NOTIFY connectionChanged)
+    /** @brief Whether the MQTT broker accepted the connection. */
+    Q_PROPERTY(bool brokerConnected READ brokerConnected NOTIFY connectionChanged)
 
     /** @brief Human-readable transport connection state. */
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusChanged)
@@ -115,6 +119,10 @@ public:
 
     /** @return `true` when the monitored device is online. */
     [[nodiscard]] bool online() const noexcept;
+    /** @brief Returns the requested monitoring state. */
+    [[nodiscard]] bool monitoringActive() const noexcept;
+    /** @brief Returns broker availability independent of telemetry. */
+    [[nodiscard]] bool brokerConnected() const noexcept;
 
     /** @return A human-readable representation of the transport state. */
     [[nodiscard]] QString statusText() const;
@@ -158,6 +166,8 @@ public:
     Q_INVOKABLE void dismissPersistenceError();
 
 signals:
+    /** @brief Name, category, transport, description or enablement changed. */
+    void configurationChanged();
     /** @brief Notifies QML of a new live telemetry reception time. */
     void lastSeenChanged();
 
@@ -166,6 +176,8 @@ signals:
 
     /** @brief Notifies QML that the device connection state changed. */
     void statusChanged();
+    /** @brief Broker state or monitoring intent changed. */
+    void connectionChanged();
 
     /** @brief Notifies QML that the alarm threshold changed. */
     void thresholdChanged();

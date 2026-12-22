@@ -35,6 +35,15 @@ MonitoringService::MonitoringService(
     Q_ASSERT(m_alarmRepository != nullptr);
     Q_ASSERT(!deviceId().isNull());
 
+    bindTransport();
+    connect(m_telemetryWriter, &ITelemetryWriter::persistenceError,
+            this, &MonitoringService::persistenceError);
+    connect(m_telemetryWriter, &ITelemetryWriter::alarmPersisted,
+            this, &MonitoringService::onAlarmPersisted);
+}
+
+void MonitoringService::bindTransport()
+{
     connect(
         m_transport,
         &IDeviceTransport::telemetryReceived,
@@ -45,16 +54,31 @@ MonitoringService::MonitoringService(
         &IDeviceTransport::statusChanged,
         this,
         &MonitoringService::onDeviceStatusChanged);
-    connect(
-        m_telemetryWriter,
-        &ITelemetryWriter::persistenceError,
-        this,
-        &MonitoringService::persistenceError);
-    connect(
-        m_telemetryWriter,
-        &ITelemetryWriter::alarmPersisted,
-        this,
-        &MonitoringService::onAlarmPersisted);
+    connect(m_transport, &IDeviceTransport::brokerStatusChanged, this, [this](BrokerStatus state) {
+        if (m_device.state.broker != state) {
+            m_device.state.broker = state;
+            emit connectionChanged();
+        }
+    });
+}
+
+void MonitoringService::reconfigure(const DeviceConfig &config, IDeviceTransport *transport)
+{
+    Q_ASSERT(transport && config.id == deviceId());
+    const bool resume = config.enabled && m_device.state.monitoringActive;
+    if (!config.enabled || transport != m_transport) {
+        stop();
+    }
+    if (transport != m_transport) {
+        m_transport->disconnect(this);
+        m_transport = transport;
+        bindTransport();
+    }
+    m_device.config = config;
+    emit configurationChanged();
+    if (resume) {
+        start();
+    }
 }
 
 const Device &MonitoringService::device() const noexcept
@@ -135,14 +159,20 @@ bool MonitoringService::restoreHistory(qsizetype maximumSamples)
 
 void MonitoringService::start()
 {
-    if (m_device.config.enabled) {
+    if (m_device.config.enabled && !m_device.state.monitoringActive) {
+        m_device.state.monitoringActive = true;
         m_transport->start();
+        emit connectionChanged();
     }
 }
 
 void MonitoringService::stop()
 {
-    m_transport->stop();
+    if (m_device.state.monitoringActive) {
+        m_device.state.monitoringActive = false;
+        m_transport->stop();
+        emit connectionChanged();
+    }
 }
 
 bool MonitoringService::setAlarmRule(const AlarmRule &alarmRule)

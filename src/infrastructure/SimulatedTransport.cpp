@@ -46,7 +46,7 @@ void SimulatedTransport::stop()
     }
 
     m_timer.stop();
-    emit statusChanged(DeviceStatus::Offline);
+    emit statusChanged(DeviceStatus::Disconnected);
 }
 
 void SimulatedTransport::produceSample()

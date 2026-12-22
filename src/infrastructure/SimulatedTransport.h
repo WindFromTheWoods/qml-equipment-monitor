@@ -15,9 +15,8 @@ namespace equipment {
 /**
  * @brief Generates realistic temperature samples without external equipment.
  *
- * The adapter implements the same application port as future MQTT or
- * WebSocket transports, allowing the complete monitoring flow to be exercised
- * locally.
+ * The simulator shares the MQTT adapter's application port so the full
+ * monitoring flow can run locally without a broker.
  */
 class SimulatedTransport final : public IDeviceTransport {
     Q_OBJECT

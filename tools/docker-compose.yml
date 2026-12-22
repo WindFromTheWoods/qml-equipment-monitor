@@ -1,0 +1,13 @@
+include:
+  - ../compose.yaml
+
+services:
+  simulator:
+    build: ./mqtt-simulator
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    environment:
+      EQUIPMENT_MQTT_HOST: mosquitto
+      DEVICE_ID: ${DEVICE_ID:-25bbd3a6-17a0-4c65-9709-635ea0541df8}
+    command: ["--scenario", "${SCENARIO:-normal}"]

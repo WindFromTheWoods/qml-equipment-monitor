@@ -1,0 +1,29 @@
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    ports:
+      - "127.0.0.1:1883:1883"
+    volumes:
+      - ./docker/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    healthcheck:
+      test: ["CMD", "mosquitto_pub", "-h", "127.0.0.1", "-t", "health", "-n"]
+      interval: 3s
+      timeout: 2s
+      retries: 5
+
+  publish:
+    image: eclipse-mosquitto:2
+    profiles: ["demo"]
+    depends_on:
+      mosquitto:
+        condition: service_healthy
+    environment:
+      DEVICE_ID: ${DEVICE_ID:-25bbd3a6-17a0-4c65-9709-635ea0541df8}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        topic="equipment/v1/devices/$$DEVICE_ID"
+        mosquitto_pub -h mosquitto -q 1 -r -t "$$topic/status" \
+          -m "{\"device_id\":\"$$DEVICE_ID\",\"status\":\"online\"}"
+        mosquitto_pub -h mosquitto -q 1 -t "$$topic/telemetry" \
+          -m "{\"device_id\":\"$$DEVICE_ID\",\"timestamp\":\"$$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"sequence\":$$(date +%s)000000,\"metrics\":{\"temperature\":76.4,\"humidity\":34.2,\"voltage\":12.1}}"

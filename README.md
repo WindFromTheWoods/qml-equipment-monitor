@@ -8,7 +8,7 @@
 
 A cross-platform desktop application for industrial equipment monitoring, built with modern C++, Qt 6 and QML. It combines live telemetry visualization, persistent alarm management and asynchronous SQLite storage in a layered architecture.
 
-Version 1.2.0 monitors three simulated devices concurrently. Select Compressor A-17, Pump B-04 or Motor C-12 in the sidebar to view its chart and control its monitoring. The header counts all online devices, including those in alarm. A red dot indicates an unresolved alarm, including on devices in the background. The transport abstraction provides a foundation for integrating real industrial devices without coupling their communication protocols to the UI.
+Version 1.3.0 monitors simulated devices and external MQTT publishers side by side. Build with `-DEQUIPMENT_WITH_MQTT=ON` and Eclipse Paho C to receive live telemetry. The default simulator-only build starts with three example devices. Use **Manage devices** to update the catalog without restarting. The header counts devices receiving live data, including those in alarm.
 
 ![Equipment Monitor — live telemetry dashboard](docs/screenshots/dashboard.png)
 
@@ -71,7 +71,32 @@ Worker thread                                 v      |
 
 `DeviceListModel` exposes `id`, `name`, `type`, `status`, `temperature`, `alarmState`, `lastSeen` and `enabled` alongside the existing dashboard roles. The alarm state is `Normal`, `Active` or `Acknowledged`. Live updates notify only the affected row and changed roles.
 
-Use `insertDevice(row, viewModel)` and `removeRow(row)` to change the displayed list. Hidden sessions keep running. To delete a registered simulator, `DeviceFleet::removeDevice` first deletes its catalog entry and rules, then stops the session and releases its objects. If the database rejects deletion, monitoring continues. Selection follows the same device as rows move. Removing the selected device selects its successor, or the previous device at the end of the list. An empty list has index -1 and no current device.
+Use `insertDevice(row, viewModel)` and `removeRow(row)` to change the displayed list. Hidden sessions keep running. To delete a registered device, `DeviceFleet::removeDevice` drains pending writes, deletes the catalog entry and rules, then stops the session and releases its objects. If the database rejects deletion, monitoring continues. Selection follows the same device as rows move. Removing the selected device selects its successor, or the previous device at the end of the list. An empty list has index -1 and no current device.
+
+### Managing devices
+
+Open **Manage devices** in the header, even when the catalog is empty.
+Select a device to edit it or choose **Add device**. Enter a name, equipment
+type and optional description. Accept the generated UUID or paste the device's
+UUID before the first save. Existing UUIDs cannot be edited.
+
+- **Save device** applies changes immediately. Name and description edits keep
+  the current connection. Changing the endpoint, credentials or protocol
+  replaces the transport while preserving the chart, rules and selection.
+- **Enabled** controls monitoring across launches. A disabled device still shows
+  its history. Start and Stop on the dashboard only affect the current session.
+- **Test connection** uses an isolated client. Simulator tests wait for one
+  sample. MQTT tests check broker acceptance and both subscriptions without
+  recording measurements or changing the live session.
+- **Delete** requires confirmation. Register the same UUID again to restore
+  retained measurements and alarm history. Deleted rules are not recreated.
+
+Migration 4 adds `mqtt_host`, `mqtt_port` and `mqtt_username` to `devices`.
+Legacy connections with empty hosts use the environment defaults. The password
+stays in memory for reconnects. A blank password on edit preserves the current
+one only for the same host, port and username. Use **Clear session password**
+to remove it. Enter it again after restarting. MQTT uses unencrypted TCP.
+Use only trusted test networks and credentials.
 
 ### Device configuration and state
 
@@ -79,11 +104,116 @@ Migration 3 creates `devices` and `alarm_rules` in one transaction. It inserts t
 
 `IDeviceRepository` and `IAlarmRuleRepository` provide access through `SqliteDeviceRepository` and `SqliteAlarmRuleRepository`. Each device can have one rule per metric. The dashboard uses the temperature rule. Missing or disabled rules do not trigger alarms. A threshold edit takes effect after SQLite accepts it. Removing a device deletes its rules and retains historical measurements and alarm records.
 
-`DeviceConfig` contains the stable UUID, display name, equipment type, description, transport type and enabled flag. Only the simulator is implemented. MQTT entries are skipped with a warning. A disabled simulator remains visible and can load its history, but cannot start monitoring. The Start and Stop buttons control the current session independently of the stored enabled flag.
+`TransportFactory::create` selects a stopped adapter from `DeviceConfig`. Each session owns its transport and lends it to `MonitoringService`. Disabled devices with supported transports remain visible and can load history. Start and Stop affect the current session without changing the saved enabled flag.
 
 On normal exit, `QSettings` saves the window size, maximized state, light or dark theme and selected device UUID. If the selected device is unavailable on startup, the dashboard selects the first available device.
 
 `DeviceState` holds the connection status and `lastSeen`, the UTC time when the service received the latest live sample of any metric. It starts unset each session and survives a stop. The dashboard's “Last update” shows the temperature sample's own timestamp, which can come from restored history.
+
+### MQTT v1 telemetry
+
+Enable the asynchronous Eclipse Paho C client with `-DEQUIPMENT_WITH_MQTT=ON`.
+Simulator-only builds (default) skip MQTT devices with a warning. Install
+`libpaho-mqtt-dev` on Ubuntu or build Paho C with the application's toolchain.
+For example, with Qt and the compiler on PATH in a MinGW developer shell:
+
+```sh
+git clone --depth 1 --branch v1.3.15 https://github.com/eclipse-paho/paho.mqtt.c.git build-paho-src
+cmake -S build-paho-src -B build-paho -G Ninja -DCMAKE_BUILD_TYPE=Release -DPAHO_BUILD_STATIC=ON -DPAHO_BUILD_SHARED=OFF -DPAHO_ENABLE_TESTING=OFF
+cmake --build build-paho
+cmake --install build-paho --prefix build-paho-install
+cmake -S . -B build-v1-mqtt -G Ninja -DCMAKE_BUILD_TYPE=Release -DEQUIPMENT_WITH_MQTT=ON -Declipse-paho-mqtt-c_DIR:PATH=build-paho-install/lib/cmake/eclipse-paho-mqtt-c
+cmake --build build-v1-mqtt
+ctest --test-dir build-v1-mqtt --output-on-failure
+```
+
+Project code remains MIT. Paho C is used under the
+[Eclipse Distribution License 1.0](https://www.eclipse.org/org/documents/edl-v10/).
+Include [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) with MQTT binaries
+and retain the upstream notices for the version distributed. The build prefers
+the static asynchronous client. Shared builds also require the Paho runtime.
+
+#### External MQTT simulator
+
+Run the independent Python simulator in `tools/mqtt-simulator/` to
+exercise normal telemetry, overheating, spikes, outages, invalid frames and
+high-rate input. With Docker Compose, start the broker and publisher from
+the repository root using `docker compose -f tools/docker-compose.yml up --build`.
+Use the MQTT demo UUID below in the dashboard. See `tools/mqtt-simulator/README.md`
+for scenario commands and how to use an existing broker without Qt or Docker.
+
+#### Local broker and demo
+
+1. Run `docker compose up -d --wait mosquitto`. Anonymous, unencrypted TCP is
+   exposed on host loopback only. The client defaults to `127.0.0.1:1883`.
+   Override `EQUIPMENT_MQTT_HOST` and `EQUIPMENT_MQTT_PORT` before launch.
+2. In the MQTT build, open **Manage devices → Add device**. Name the device
+   **MQTT demo**, set the UUID to `25bbd3a6-17a0-4c65-9709-635ea0541df8`
+   and select **MQTT**. Keep the local defaults with no username or password.
+   Choose **Test connection**, then **Save device** and close the editor.
+3. Wait for **Broker connected** on the dashboard. Run
+   `docker compose run --rm publish` from the repository root. Expect 76.4 °C
+   on the chart and three rows in SQLite. The demo uses Unix microseconds
+   rounded down to whole seconds. Wait at least one second between publishes
+   or after stopping the external simulator for the same device.
+4. Run `docker compose down` when finished. To exercise the broker without
+   editing the catalog, run the Linux CI smoke test from the project root
+   with the broker up:
+   `EQUIPMENT_TEST_MOSQUITTO=1 ./build-v1-mqtt/test_mqtt_transport mosquitto`.
+
+#### Wire contract
+
+Each enabled device subscribes at QoS 1 to two exact topics under
+`equipment/v1/devices/<lowercase-uuid>/`. The payload UUID must match the session.
+
+- `telemetry` carries a JSON object such as
+
+  ```json
+  {
+    "device_id": "25bbd3a6-17a0-4c65-9709-635ea0541df8",
+    "timestamp": "2026-12-20T14:30:00Z",
+    "sequence": 1245,
+    "metrics": {"temperature": 76.4, "humidity": 34.2, "voltage": 12.1}
+  }
+  ```
+
+- `status` carries `{"device_id":"25bbd3a6-17a0-4c65-9709-635ea0541df8","status":"offline"}`
+  or the same object with `"online"`. An offline event marks the device
+  Disconnected while leaving the subscriptions active. An online event alone
+  never establishes telemetry freshness.
+
+#### Connection lifecycle
+
+The broker session progresses from Disconnected to Connected (CONNACK) and
+Subscribed (both SUBACKs). Device state is tracked independently.
+
+- **Connecting** starts the initial connection. After subscription the device
+  remains **Disconnected** until a valid live measurement arrives.
+- **Online** requires fresh telemetry. Malformed, duplicate, retained and
+  out-of-order telemetry cannot establish Online or extend the deadline.
+- **Stale** means no valid measurement arrived within 10 seconds of subscription
+  or the last valid frame. Set `EQUIPMENT_TELEMETRY_TIMEOUT_MS` to a positive
+  millisecond interval to override it. The next valid frame restores Online
+  without reconnecting. Explicitly offline devices remain Disconnected until
+  a new measurement or an online event resumes the wait for telemetry.
+- **Reconnecting** indicates a lost session or a retry in progress. Failed
+  attempts and the 10-second setup timeout report **Error**. Automatic retries
+  wait 1, 2, 4, 8, 16 and then 30 seconds, resetting after both subscriptions
+  succeed. Invalid local settings require correction and a restart.
+- **Stop monitoring** cancels timers and pending work in every state. Exiting
+  stops all transports before the SQLite writer drains its queue.
+
+Timestamps require seconds, an explicit UTC offset or Z and optionally 1–3
+fractional digits. The monitor stores UTC. Sequence numbers must be nonnegative
+integers increasing per device. The last accepted sequence survives Stop/Start
+in memory and resets when the session is recreated. Publishers should preserve
+their counter across restarts. Duplicate and out-of-order frames are dropped.
+
+The client ignores unknown metrics, unexpected topics and payloads over 64 KiB.
+Each frame needs at least one recognized finite number. A malformed known metric
+rejects the entire frame without consuming its sequence. Temperature is in °C
+(minimum −273.15), humidity in % (0–100), and voltage in V. All three are
+stored. Only temperature feeds the chart and alarm rule.
 
 ### Asynchronous persistence
 
@@ -169,12 +299,16 @@ Run the test suite after building:
 ctest --test-dir build --output-on-failure --no-tests=error
 ```
 
-The project contains five CTest suites:
+The project runs eight CTest suites by default and nine in MQTT builds.
 
+- `TransportFactory` checks independent transport ownership, UUID routing and unsupported protocols.
+- `MqttParser` checks JSON validation, measurement units, UTC conversion, duplicate sequences and invalid status messages. It runs without a broker or Paho.
+- `MqttTransport` (MQTT builds) tests simultaneous devices, subscriptions, disconnects, retry delays, stale telemetry and recovery on loopback. Linux CI also runs the Mosquitto and external simulator cases explicitly.
+- `DeviceManagement` registers and deletes active devices, reopens SQLite with fresh sessions and verifies configuration and history recovery.
 - `DeviceFleet`: registration, session teardown, signal disconnection, independent telemetry, alarms and recovery from a reopened database.
 - `Dashboard`: the QML sidebar, charts and controls with three live simulators running offscreen. Thresholds of 40, 45 and 120 °C give predictable active, acknowledged and normal states after acknowledging the second device.
 - `AlarmEngine`: rule evaluation, metric filtering and threshold behavior.
-- `SqlitePersistence`: migrations from schema versions 1 and 2, preservation of measurements and alarms across UUIDs, configuration, restart restoration and write failure handling.
+- `SqlitePersistence`: migrations from schema versions 1, 2 and 3, preservation of measurements and alarms across UUIDs, configuration, restart restoration and write failure handling.
 - `AsyncTelemetryWriter`: bounded queues, timer-based flushing, batch persistence of 5,000 samples, retention and cleanup retry behavior.
 
 The [CI workflow](https://github.com/WindFromTheWoods/qml-equipment-monitor/actions/workflows/ci.yml) builds and tests the project on Linux/GCC, Windows/MSVC 2022 and Windows/MinGW 13.1. It also runs QML linting, generates API documentation on Linux and packages Windows runtime artifacts on successful builds.
@@ -199,14 +333,14 @@ Open `build/docs/html/index.html`.
 - [x] Configurable retention and cleanup
 - [x] Unit and integration tests, cross-platform CI
 - [x] Multi-device monitoring with QAbstractListModel
-- [ ] Real device transport (MQTT or Modbus TCP)
+- [x] Optional MQTT v1 telemetry and device status
 - [x] Persistent device configuration, per-device thresholds and dashboard preferences
 - [ ] Browse alarm history
 - [ ] Persistence metrics and performance benchmarks
 
 ## Current scope
 
-This is a personal engineering portfolio project and a working foundation for an industrial monitoring client. The current transport is simulated; real hardware integration and remote device control are not yet implemented. It is not intended for safety-critical production use.
+This portfolio project supports simulation and read-only MQTT telemetry. Remote device control is outside its current scope. It is not intended for safety-critical production use.
 
 ## Author and license
 

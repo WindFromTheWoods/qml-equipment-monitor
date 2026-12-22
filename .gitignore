@@ -70,3 +70,6 @@ Testing/
 
 # Qt preferences
 .qtcreator/
+
+tools/mqtt-simulator/.venv/
+tools/mqtt-simulator/__pycache__/

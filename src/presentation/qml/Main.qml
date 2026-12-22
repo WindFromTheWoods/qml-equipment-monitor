@@ -22,6 +22,13 @@ ApplicationWindow {
     color: Theme.background
 
     required property var deviceModel
+    required property var deviceManager
+
+    DeviceManagement {
+        id: management
+        manager: root.deviceManager
+        deviceModel: root.deviceModel
+    }
     property bool lightTheme: false
     Binding {
         target: Theme
@@ -60,6 +67,14 @@ ApplicationWindow {
                 font.pixelSize: 16
                 font.weight: Font.DemiBold
                 font.letterSpacing: 1.1
+            }
+
+            AppButton {
+                objectName: "manageDevices"
+                Layout.preferredHeight: 34
+                tone: AppButton.Outline
+                text: "Manage devices"
+                onClicked: management.open()
             }
 
             AppButton {
@@ -213,12 +228,14 @@ ApplicationWindow {
                     objectName: "statusCard"
                     Layout.fillWidth: true
                     label: "Status"
-                    value: root.unrecordedExcess ? "Rule matched"
+                    value: !root.viewModel.online ? root.viewModel.statusText
+                           : root.unrecordedExcess ? "Rule matched"
                            : root.viewModel.alarmActive ? "Alarm"
-                           : root.viewModel.online ? "Normal"
-                           : root.viewModel.statusText === "Disconnected" ? "Offline" : root.viewModel.statusText
-                    caption: root.viewModel.alarmAcknowledged ? "Acknowledged"
-                             : root.viewModel.online ? "Monitoring active" : "Monitoring stopped"
+                           : "Normal"
+                    caption: !root.viewModel.monitoringActive ? "Monitoring stopped"
+                             : root.viewModel.brokerConnected && !root.viewModel.online ? "Broker connected"
+                             : root.viewModel.alarmAcknowledged ? "Acknowledged"
+                             : "Monitoring active"
                     accent: root.viewModel.online || root.viewModel.alarmActive || root.unrecordedExcess
                             ? root.alarmColor : Theme.secondaryText
                 }
@@ -260,7 +277,7 @@ ApplicationWindow {
                     Layout.preferredWidth: 1
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    online: root.viewModel.online
+                    monitoringActive: root.viewModel.monitoringActive
                     threshold: root.viewModel.alarmThreshold
                     onThresholdEdited: (value) => root.viewModel.alarmThreshold = value
                     onStartRequested: root.viewModel.startMonitoring()

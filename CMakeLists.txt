@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(EquipmentMonitor
-    VERSION 1.2.0
+    VERSION 1.3.0
     DESCRIPTION "Desktop equipment telemetry monitor"
     LANGUAGES CXX
 )
@@ -18,6 +18,11 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS
     Sql
     Test
 )
+option(EQUIPMENT_WITH_MQTT "Enable MQTT device sessions with Eclipse Paho C" OFF)
+if(EQUIPMENT_WITH_MQTT)
+    find_package(eclipse-paho-mqtt-c 1.3 CONFIG REQUIRED)
+endif()
+message(STATUS "MQTT device sessions: ${EQUIPMENT_WITH_MQTT}")
 find_package(Doxygen QUIET)
 
 qt_standard_project_setup(REQUIRES 6.8)
@@ -56,6 +61,10 @@ qt_add_library(equipment_infrastructure STATIC
     src/infrastructure/AsyncTelemetryWriter.h
     src/infrastructure/SimulatedTransport.cpp
     src/infrastructure/SimulatedTransport.h
+    src/infrastructure/TransportFactory.cpp
+    src/infrastructure/TransportFactory.h
+    src/infrastructure/MqttMessages.h
+    src/infrastructure/MqttMessages.cpp
     src/infrastructure/SqliteAlarmRepository.cpp
     src/infrastructure/SqliteAlarmRepository.h
     src/infrastructure/SqliteAlarmRuleRepository.cpp
@@ -76,6 +85,21 @@ target_link_libraries(equipment_infrastructure PUBLIC
     Qt6::Sql
 )
 
+if(EQUIPMENT_WITH_MQTT)
+    target_sources(equipment_infrastructure PRIVATE
+        src/infrastructure/MqttTransport.cpp
+        src/infrastructure/MqttTransport.h
+    )
+    if(TARGET eclipse-paho-mqtt-c::paho-mqtt3a-static)
+        target_link_libraries(equipment_infrastructure PRIVATE eclipse-paho-mqtt-c::paho-mqtt3a-static)
+        target_compile_definitions(equipment_infrastructure PRIVATE PAHO_MQTT_STATIC)
+    else()
+        target_link_libraries(equipment_infrastructure PRIVATE eclipse-paho-mqtt-c::paho-mqtt3a)
+    endif()
+    configure_file(THIRD_PARTY_NOTICES.txt THIRD_PARTY_NOTICES.txt COPYONLY)
+    target_compile_definitions(equipment_infrastructure PRIVATE EQUIPMENT_WITH_MQTT)
+endif()
+
 qt_add_library(equipment_presentation STATIC
     src/presentation/DeviceListModel.cpp
     src/presentation/DeviceListModel.h
@@ -90,7 +114,10 @@ target_link_libraries(equipment_presentation PUBLIC
     Qt6::Core
 )
 
-add_library(equipment_fleet STATIC src/app/DeviceFleet.cpp src/app/DeviceFleet.h)
+add_library(equipment_fleet STATIC
+    src/app/DeviceFleet.cpp src/app/DeviceFleet.h
+    src/app/DeviceManager.cpp src/app/DeviceManager.h
+)
 target_link_libraries(equipment_fleet PUBLIC equipment_infrastructure equipment_presentation)
 
 qt_add_executable(equipment-monitor
@@ -123,6 +150,7 @@ endforeach()
 set(dashboard_qml_files
     src/presentation/qml/Main.qml
     src/presentation/qml/components/DeviceSidebar.qml
+    src/presentation/qml/components/DeviceManagement.qml
     src/presentation/qml/components/StatusCard.qml
     src/presentation/qml/components/TemperatureChart.qml
     src/presentation/qml/components/AlarmPanel.qml
@@ -160,6 +188,25 @@ set_target_properties(equipment-monitor PROPERTIES
 qt_add_executable(test_device_fleet tests/test_device_fleet.cpp)
 target_link_libraries(test_device_fleet PRIVATE equipment_fleet Qt6::Test)
 add_test(NAME DeviceFleet COMMAND test_device_fleet)
+
+qt_add_executable(test_transport_factory tests/test_transport_factory.cpp)
+target_link_libraries(test_transport_factory PRIVATE equipment_infrastructure Qt6::Test)
+add_test(NAME TransportFactory COMMAND test_transport_factory)
+
+qt_add_executable(test_mqtt_parser tests/test_mqtt_parser.cpp)
+target_link_libraries(test_mqtt_parser PRIVATE equipment_infrastructure Qt6::Test)
+add_test(NAME MqttParser COMMAND test_mqtt_parser)
+
+qt_add_executable(test_device_management tests/test_device_management.cpp)
+target_link_libraries(test_device_management PRIVATE equipment_fleet Qt6::Test)
+add_test(NAME DeviceManagement COMMAND test_device_management)
+
+if(EQUIPMENT_WITH_MQTT)
+    target_compile_definitions(test_transport_factory PRIVATE EQUIPMENT_WITH_MQTT)
+    qt_add_executable(test_mqtt_transport tests/test_mqtt_transport.cpp)
+    target_link_libraries(test_mqtt_transport PRIVATE equipment_infrastructure Qt6::Test Qt6::Network)
+    add_test(NAME MqttTransport COMMAND test_mqtt_transport)
+endif()
 
 # Exercise the same dashboard sources and generated module descriptor as the app.
 qt_add_executable(test_dashboard tests/test_dashboard.cpp)
