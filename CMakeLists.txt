@@ -35,6 +35,8 @@ target_include_directories(equipment_domain INTERFACE
 target_link_libraries(equipment_domain INTERFACE Qt6::Core)
 
 qt_add_library(equipment_application STATIC
+    src/application/HistoryService.cpp
+    src/application/HistoryService.h
     src/application/AlarmEngine.cpp
     src/application/AlarmEngine.h
     src/application/AlarmWrite.cpp
@@ -101,6 +103,8 @@ if(EQUIPMENT_WITH_MQTT)
 endif()
 
 qt_add_library(equipment_presentation STATIC
+    src/presentation/HistoryViewModel.cpp
+    src/presentation/HistoryViewModel.h
     src/presentation/DeviceListModel.cpp
     src/presentation/DeviceListModel.h
     src/presentation/TelemetryViewModel.cpp
@@ -184,6 +188,10 @@ target_link_libraries(equipment-monitor PRIVATE
 set_target_properties(equipment-monitor PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
+
+qt_add_executable(test_history tests/test_history.cpp)
+target_link_libraries(test_history PRIVATE equipment_presentation equipment_infrastructure Qt6::Test)
+add_test(NAME History COMMAND test_history)
 
 qt_add_executable(test_device_fleet tests/test_device_fleet.cpp)
 target_link_libraries(test_device_fleet PRIVATE equipment_fleet Qt6::Test)

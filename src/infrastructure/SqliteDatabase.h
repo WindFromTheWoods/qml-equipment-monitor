@@ -46,6 +46,9 @@ public:
     /** Keeps the normal startup timeout during migrations, then limits interactive lock waits. */
     bool openForUi(QString *errorMessage = nullptr);
 
+    /** Open an existing database without running migrations or changing journal mode. */
+    bool openReadOnly(QString *errorMessage = nullptr);
+
     /** @return `true` when the underlying SQLite connection is open. */
     [[nodiscard]] bool isOpen() const;
 

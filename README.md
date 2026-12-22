@@ -224,6 +224,26 @@ stored. Only temperature feeds the chart and alarm rule.
 - Alarm operations are processed in order against committed repository state; stale acknowledgement requests are ignored.
 - Configuration reads and edits, startup history reads and the controlled shutdown flush remain synchronous.
 
+### Telemetry history API
+
+The root window exposes `historyViewModel` for QML consumers. Call
+`load(deviceId, metricKey, from, until, limit)` to start a new selection.
+The default page size is 200 measurements (valid range 1–5000).
+The underlying `TelemetryFilter` accepts a null UUID for all devices, an empty
+metric key for all metrics and invalid dates for open bounds. Times are compared
+in UTC, including `from` and excluding `until`.
+
+Observe `loading` and `errorMessage`. The `samples` list contains the current page,
+newest first. The `statistics` list contains count, minimum, maximum and average
+over the entire selection, grouped by device, metric and unit. Use `nextPage()`
+and `previousPage()` with `hasNext`, `hasPrevious` and the one-based `pageNumber`.
+
+Each request opens a read-only SQLite connection on a worker thread. A new
+selection supersedes pending results. Pages use timestamp and row ID as a
+cursor and exclude later inserts until the next `load()`. No transaction stays
+open between pages, so retention can remove expired rows during navigation.
+Reload to refresh the statistics after cleanup.
+
 ### Storage and retention
 
 SQLite stores telemetry and alarm state in the platform-specific application data directory. Schema migrations create the required tables and indexes. By default, telemetry older than 30 days is removed during background cleanup. Alarm records are preserved.

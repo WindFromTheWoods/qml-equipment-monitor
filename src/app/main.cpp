@@ -12,6 +12,7 @@
 #include "infrastructure/SqliteDeviceRepository.h"
 #include "infrastructure/SqliteTelemetryRepository.h"
 #include "presentation/DeviceListModel.h"
+#include "presentation/HistoryViewModel.h"
 #include "presentation/platform/WindowStyle.h"
 
 #include <QCommandLineParser>
@@ -120,7 +121,14 @@ int main(int argc, char *argv[])
         }
     }
 
+    equipment::HistoryService historyService([databasePath, retentionDays](
+                                                const equipment::TelemetryFilter &filter) {
+        return equipment::SqliteTelemetryRepository::readPage(
+            databasePath, filter, QDateTime::currentDateTimeUtc().addDays(-retentionDays));
+    });
+    equipment::HistoryViewModel historyViewModel(historyService);
     QVariantMap initialProperties{
+        {QStringLiteral("historyViewModel"), QVariant::fromValue(&historyViewModel)},
         {QStringLiteral("deviceManager"), QVariant::fromValue(&deviceManager)},
         {QStringLiteral("deviceModel"), QVariant::fromValue(&deviceModel)},
         {QStringLiteral("lightTheme"), preferences.value(themeKey, false).toBool()},

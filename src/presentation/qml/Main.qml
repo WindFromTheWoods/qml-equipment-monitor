@@ -23,6 +23,7 @@ ApplicationWindow {
 
     required property var deviceModel
     required property var deviceManager
+    property var historyViewModel
 
     DeviceManagement {
         id: management

@@ -34,6 +34,22 @@ SqliteDatabase::~SqliteDatabase()
     QSqlDatabase::removeDatabase(m_connectionName);
 }
 
+bool SqliteDatabase::openReadOnly(QString *errorMessage)
+{
+    if (m_database.isValid()) {
+        if (errorMessage)
+            *errorMessage = QStringLiteral("Read-only access requires a new SQLite connection.");
+        return false;
+    }
+    m_database = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_connectionName);
+    m_database.setDatabaseName(m_databasePath);
+    m_database.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=3000"));
+    const bool opened = m_database.open();
+    if (errorMessage)
+        *errorMessage = opened ? QString{} : m_database.lastError().text();
+    return opened;
+}
+
 bool SqliteDatabase::open(QString *errorMessage)
 {
     if (errorMessage != nullptr) {

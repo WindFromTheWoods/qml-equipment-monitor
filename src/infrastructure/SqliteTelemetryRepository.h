@@ -23,6 +23,12 @@ public:
      */
     explicit SqliteTelemetryRepository(SqliteDatabase *database, const QDateTime &historyStart = {});
 
+    [[nodiscard]] TelemetryPage history(const TelemetryFilter &filter) const override;
+
+    /** Own a read-only connection for one page on the calling thread. */
+    static TelemetryPage readPage(const QString &path, const TelemetryFilter &filter,
+                                  const QDateTime &historyStart = {});
+
     /**
      * @brief Deletes the oldest expired samples across all devices and metrics.
      * @param[in] cutoff Exclusive time boundary, converted to UTC.
