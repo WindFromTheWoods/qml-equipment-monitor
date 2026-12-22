@@ -1,5 +1,7 @@
 #include "infrastructure/MqttMessages.h"
 
+#include "domain/MetricCatalog.h"
+
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -34,8 +36,8 @@ QList<TelemetrySample> MqttMessages::telemetry(const QByteArray &payload)
 
     const auto metrics = frame.value("metrics").toObject();
     QList<TelemetrySample> samples;
-    for (const auto &key : {QStringLiteral("temperature"), QStringLiteral("humidity"),
-                            QStringLiteral("voltage")}) {
+    for (const auto &definition : metricCatalog()) {
+        const auto &key = definition.key;
         const auto metric = metrics.value(key);
         if (metric.isUndefined()) {
             continue;
@@ -46,9 +48,7 @@ QList<TelemetrySample> MqttMessages::telemetry(const QByteArray &payload)
             || (key == "temperature" && value < -273.15)) {
             return {};
         }
-        const auto unit = key == "temperature" ? QStringLiteral("\u00b0C")
-                        : key == "humidity" ? QStringLiteral("%") : QStringLiteral("V");
-        samples.append(TelemetrySample{m_id, key, value, unit, timestamp.toUTC()});
+        samples.append(TelemetrySample{m_id, key, value, definition.unit, timestamp.toUTC()});
     }
     if (!samples.isEmpty()) {
         m_sequence = sequence;

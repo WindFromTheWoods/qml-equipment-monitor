@@ -110,6 +110,76 @@ class TestSqlitePersistence final : public QObject {
     Q_OBJECT
 
 private slots:
+    void isolatesMetricStateAndRestoresRules()
+    {
+        QTemporaryDir directory;
+        const auto path = directory.filePath(QStringLiteral("channels.sqlite"));
+        SqliteDatabase database(path);
+        QVERIFY(database.open());
+        SqliteDeviceRepository catalog(&database);
+        const auto config = catalog.devices().first();
+        SqliteTelemetryRepository telemetry(&database);
+        SqliteAlarmRuleRepository rules(&database);
+        SqliteAlarmRepository alarms(&database);
+        AsyncTelemetryWriter writer(path);
+        QVERIFY(writer.start());
+        FakeTransport transport;
+        const auto now = QDateTime::currentDateTimeUtc();
+        const QString voltage = QStringLiteral("voltage");
+        const QString temp = QStringLiteral("temperature");
+        {
+            MonitoringService service(&transport, &writer, &telemetry, &alarms, config,
+                                      rules.rulesForDevice(config.id), &rules);
+            QVERIFY(service.restoreHistory(2));
+            TelemetryViewModel view(&service);
+            transport.publish({config.id, voltage, 10.1, "V", now});
+            QVERIFY(!service.alarmConditionMet(voltage));
+            QVERIFY(service.setAlarmRule({.metricKey = voltage,
+                                          .operation = ComparisonOperation::LessThan,
+                                          .threshold = 11.25}));
+            QVERIFY(service.alarmConditionMet(voltage));
+            transport.publish(temperatureSample(config.id, 85, now));
+            transport.publish(temperatureSample(config.id, 86, now.addSecs(1)));
+            transport.publish(temperatureSample(config.id, 87, now.addSecs(2)));
+            QTRY_VERIFY(service.currentAlarm(temp) && service.currentAlarm(voltage));
+            QVERIFY(service.currentAlarm(temp)->id != service.currentAlarm(voltage)->id);
+            QCOMPARE(service.lastSample(voltage)->value, 10.1);
+            QCOMPARE(service.lastSample(temp)->value, 87.);
+            QCOMPARE(service.recentSamples(temp).size(), 2);
+            QCOMPARE(service.recentSamples(temp).first().value, 86.);
+            QCOMPARE(service.sampleCount(temp), 3);
+            view.setMetricIndex(2);
+            QCOMPARE(view.currentValue(), 10.1);
+            QCOMPARE(view.series(), QVariantList{10.1});
+            QCOMPARE(view.sampleCount(), 1);
+            view.acknowledgeAlarm();
+            QTRY_VERIFY(view.alarmAcknowledged());
+            QCOMPARE(service.currentAlarm(temp)->state, AlarmState::Active);
+            QCOMPARE(view.deviceAlarmState(), QStringLiteral("Active"));
+            QVERIFY(writer.flush());
+        }
+        MonitoringService restored(&transport, &writer, &telemetry, &alarms, config,
+                                   rules.rulesForDevice(config.id), &rules);
+        QVERIFY(restored.restoreHistory(2));
+        QCOMPARE(restored.alarmRule(voltage).threshold, 11.25);
+        QCOMPARE(restored.alarmRule(temp).threshold, 80.);
+        QCOMPARE(restored.recentSamples(temp).size(), 2);
+        QCOMPARE(restored.sampleCount(temp), 3);
+        QCOMPARE(restored.sampleCount(voltage), 1);
+        QVERIFY(restored.currentAlarm(voltage) && restored.currentAlarm(temp));
+        QCOMPARE(restored.currentAlarm(voltage)->state, AlarmState::Acknowledged);
+        transport.publish(temperatureSample(config.id, 65, now.addSecs(3)));
+        QTRY_VERIFY(!restored.currentAlarm(temp));
+        QVERIFY(restored.currentAlarm(voltage));
+        QVERIFY(restored.anyAlarmActive());
+        auto rule = restored.alarmRule(voltage);
+        rule.enabled = false;
+        QVERIFY(restored.setAlarmRule(rule));
+        QTRY_VERIFY(!restored.anyAlarmActive());
+        QVERIFY(!rules.rule(config.id, voltage)->enabled);
+        QVERIFY(rules.rule(config.id, temp)->enabled);
+    }
+
     /** @brief Keeps additional MQTT metrics in storage and out of the temperature series. */
     void storesMqttMetrics()
     {

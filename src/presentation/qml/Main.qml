@@ -39,6 +39,7 @@ ApplicationWindow {
     }
 
     readonly property var viewModel: deviceModel.currentDevice
+    readonly property var metric: viewModel?.metrics[viewModel.metricIndex] ?? ({key: "", label: "", unit: ""})
     readonly property color captionColor: Theme.header
     readonly property color captionTextColor: Theme.primaryText
 
@@ -227,17 +228,46 @@ ApplicationWindow {
 
             RowLayout {
                 Layout.fillWidth: true
+                spacing: 5
+                Repeater {
+                    model: root.viewModel?.metrics.length ?? 0
+                    delegate: AppButton {
+                        required property int index
+                        readonly property var definition: root.viewModel.metrics[index]
+                        objectName: "live_" + definition.key
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 34
+                        horizontalPadding: 6
+                        font.pixelSize: 13
+                        text: definition.label
+                        tone: root.viewModel.metricIndex === index ? AppButton.Primary : AppButton.Quiet
+                        onClicked: root.viewModel.metricIndex = index
+                        Rectangle {
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            width: 9
+                            height: 9
+                            radius: 5
+                            color: Theme.danger
+                            visible: parent.definition.active
+                        }
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
                 spacing: 12
 
                 StatusCard {
                     objectName: "temperatureCard"
                     Layout.fillWidth: true
-                    label: "Temperature"
+                    label: root.metric.label
                     value: root.viewModel.sampleCount > 0
-                           ? root.viewModel.currentTemperature.toFixed(1) + " \u00b0C"
+                           ? root.viewModel.currentValue.toFixed(root.metric.key === "rpm" ? 0 : root.metric.key === "temperature" ? 1 : 2) + " " + root.metric.unit
                            : "\u2014"
                     caption: root.viewModel.ruleEnabled
-                             ? "Threshold: " + root.viewModel.alarmThreshold + " \u00b0C"
+                             ? "Threshold: " + root.viewModel.alarmThreshold + " " + root.metric.unit
                              : "Alarm rule disabled"
                     accent: root.unrecordedExcess ? Theme.warning
                             : root.viewModel.alarmActive ? Theme.danger : Theme.cyan
@@ -264,9 +294,10 @@ ApplicationWindow {
                 objectName: "temperatureChart"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.minimumHeight: 200
+                Layout.minimumHeight: 144
                 ruleEnabled: root.viewModel.ruleEnabled
-                series: root.viewModel.temperatureSeries
+                series: root.viewModel.series
+                metric: root.metric
                 threshold: root.viewModel.alarmThreshold
             }
 
@@ -298,6 +329,8 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     monitoringActive: root.viewModel.monitoringActive
                     threshold: root.viewModel.alarmThreshold
+                    metric: root.metric
+                    onRuleToggled: enabled => root.viewModel.ruleEnabled = enabled
                     onThresholdEdited: (value) => root.viewModel.alarmThreshold = value
                     onStartRequested: root.viewModel.startMonitoring()
                     onStopRequested: root.viewModel.stopMonitoring()

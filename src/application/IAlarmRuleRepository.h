@@ -3,6 +3,7 @@
 #include "domain/AlarmRule.h"
 
 #include <QUuid>
+#include <QList>
 
 #include <optional>
 
@@ -12,6 +13,8 @@ namespace equipment {
 class IAlarmRuleRepository {
 public:
     virtual ~IAlarmRuleRepository() = default;
+
+    virtual QList<AlarmRule> rulesForDevice(const QUuid &deviceId, QString *error = nullptr) const = 0;
 
     /** An absent rule yields nullopt with an empty error string. */
     [[nodiscard]] virtual std::optional<AlarmRule> rule(

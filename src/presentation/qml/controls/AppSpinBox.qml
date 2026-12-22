@@ -27,7 +27,7 @@ SpinBox {
     contentItem: TextInput {
         id: editor
 
-        text: control.displayText
+        text: control.textFromValue(control.value, control.locale)
         font: control.font
         color: control.enabled ? Theme.primaryText : Theme.secondaryText
         selectionColor: Theme.cyan

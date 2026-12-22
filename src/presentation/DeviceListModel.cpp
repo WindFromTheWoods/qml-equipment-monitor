@@ -63,10 +63,7 @@ QVariant DeviceListModel::data(const QModelIndex &index, int role) const
     case TemperatureRole:
         return device->currentTemperature();
     case AlarmStateRole:
-        if (device->alarmAcknowledged()) {
-            return QStringLiteral("Acknowledged");
-        }
-        return device->alarmActive() ? QStringLiteral("Active") : QStringLiteral("Normal");
+        return device->deviceAlarmState();
     case LastSeenRole:
         return device->lastSeen();
     case EnabledRole:
@@ -75,7 +72,7 @@ QVariant DeviceListModel::data(const QModelIndex &index, int role) const
     case OnlineRole:
         return device->online();
     case AlarmActiveRole:
-        return device->alarmActive();
+        return device->anyAlarmActive();
     case DescriptionRole:
         return device->description();
     case TransportTypeRole:
@@ -208,7 +205,7 @@ void DeviceListModel::observeDevice(int row)
           {Qt::DisplayRole, NameRole, DeviceNameRole, TypeRole, DeviceTypeRole,
            DescriptionRole, TransportTypeRole, EnabledRole, DeviceEnabledRole});
     watch(&TelemetryViewModel::statusChanged, {StatusRole, StatusTextRole, OnlineRole});
-    watch(&TelemetryViewModel::telemetryChanged, {TemperatureRole});
+    watch(&TelemetryViewModel::temperatureChanged, {TemperatureRole});
     watch(&TelemetryViewModel::lastSeenChanged, {LastSeenRole});
     watch(&TelemetryViewModel::alarmChanged, {AlarmStateRole, AlarmActiveRole});
 }

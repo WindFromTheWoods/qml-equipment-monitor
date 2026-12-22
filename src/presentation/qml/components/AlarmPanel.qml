@@ -46,7 +46,7 @@ Rectangle {
         Text {
             Layout.fillWidth: true
             text: panel.unrecordedExcess
-                  ? "Temperature matches the rule. No active alarm recorded."
+                  ? "Measurement matches the rule. No active alarm recorded."
                   : panel.message
             color: Theme.primaryText
             font.pixelSize: 15

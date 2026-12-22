@@ -12,6 +12,8 @@ public:
     /** @brief Uses the supplied database on its owning thread without taking ownership. */
     explicit SqliteAlarmRuleRepository(SqliteDatabase *database);
 
+    QList<AlarmRule> rulesForDevice(const QUuid &deviceId, QString *error = nullptr) const override;
+
     /** @brief Looks up the stored rule for the requested device and metric. */
     [[nodiscard]] std::optional<AlarmRule> rule(
         const QUuid &deviceId, const QString &metricKey, QString *error = nullptr) const override;

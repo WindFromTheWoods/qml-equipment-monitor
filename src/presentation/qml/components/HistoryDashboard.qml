@@ -8,11 +8,7 @@ ColumnLayout {
     objectName: "historyDashboard"
     required property var device
     required property var history
-    readonly property var metrics: [
-        { key: "temperature", label: "Temperature", unit: "\u00b0C" },
-        { key: "humidity", label: "Humidity", unit: "%" },
-        { key: "voltage", label: "Voltage", unit: "V" }
-    ]
+    readonly property var metrics: device?.metrics ?? []
     readonly property var ranges: [
         { label: "1h", hours: 1 }, { label: "24h", hours: 24 },
         { label: "7d", hours: 168 }, { label: "30d", hours: 720 }
@@ -64,7 +60,10 @@ ColumnLayout {
     }
 
     Timer { id: delay; interval: 130; onTriggered: page.reload() }
-    Component.onCompleted: reload()
+    Component.onCompleted: {
+        metricIndex = device.metricIndex
+        reload()
+    }
     Connections {
         target: page
         function onDeviceChanged() { if (page.device) page.reload() }
@@ -95,6 +94,18 @@ ColumnLayout {
             color: Theme.secondaryText
             font.pixelSize: 15
         }
+        Repeater {
+            model: page.ranges
+            delegate: SmallButton {
+                required property int index
+                required property var modelData
+                objectName: "range_" + modelData.label
+                text: modelData.label
+                tone: !page.customRange && page.rangeIndex === index
+                      ? AppButton.Outline : AppButton.Quiet
+                onClicked: page.preset(index)
+            }
+        }
         SmallButton {
             objectName: "refreshHistory"
             text: "Refresh"
@@ -107,10 +118,12 @@ ColumnLayout {
         Layout.fillWidth: true
         spacing: 5
         Repeater {
-            model: page.metrics
+            model: page.metrics.length
             delegate: SmallButton {
                 required property int index
-                required property var modelData
+                readonly property var modelData: page.metrics[index]
+                Layout.fillWidth: true
+                horizontalPadding: 6
                 objectName: "metric_" + modelData.key
                 text: modelData.label
                 tone: page.metricIndex === index ? AppButton.Primary : AppButton.Quiet
@@ -118,19 +131,6 @@ ColumnLayout {
                     page.metricIndex = index
                     page.reload()
                 }
-            }
-        }
-        Item { Layout.fillWidth: true }
-        Repeater {
-            model: page.ranges
-            delegate: SmallButton {
-                required property int index
-                required property var modelData
-                objectName: "range_" + modelData.label
-                text: modelData.label
-                tone: !page.customRange && page.rangeIndex === index
-                      ? AppButton.Outline : AppButton.Quiet
-                onClicked: page.preset(index)
             }
         }
     }
@@ -242,8 +242,8 @@ ColumnLayout {
                 minimum: page.stats?.minimum ?? 0
                 maximum: page.stats?.maximum ?? 0
                 unit: page.metric.unit
-                threshold: page.device?.alarmThreshold ?? 0
-                ruleEnabled: page.metric.key === "temperature" && !!page.device?.ruleEnabled
+                threshold: page.metric?.threshold ?? 0
+                ruleEnabled: !!page.metric?.enabled
                 onZoomRequested: (factor, anchor) => page.zoom(factor, anchor)
                 onPanRequested: fraction => page.pan(fraction)
                 Text {

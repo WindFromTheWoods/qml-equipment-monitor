@@ -5,6 +5,8 @@
 
 #include "presentation/TelemetryViewModel.h"
 
+#include "domain/MetricCatalog.h"
+
 #include <QtGlobal>
 
 #include <optional>
@@ -16,6 +18,8 @@ TelemetryViewModel::TelemetryViewModel(MonitoringService *monitoringService, QOb
     , m_monitoringService(monitoringService)
 {
     Q_ASSERT(m_monitoringService != nullptr);
+    connect(this, &TelemetryViewModel::thresholdChanged, this, &TelemetryViewModel::metricsChanged);
+    connect(this, &TelemetryViewModel::alarmChanged, this, &TelemetryViewModel::metricsChanged);
     connect(m_monitoringService, &MonitoringService::configurationChanged, this, [this] {
         emit configurationChanged();
         emit statusChanged();
@@ -37,9 +41,9 @@ TelemetryViewModel::TelemetryViewModel(MonitoringService *monitoringService, QOb
         &TelemetryViewModel::onSampleAccepted);
     connect(
         m_monitoringService,
-        &MonitoringService::historyRestored,
+        &MonitoringService::metricHistoryRestored,
         this,
-        &TelemetryViewModel::onHistoryRestored);
+        &TelemetryViewModel::notifyMetric);
     connect(
         m_monitoringService,
         &MonitoringService::statusChanged,
@@ -97,24 +101,90 @@ QDateTime TelemetryViewModel::lastSeen() const
     return m_monitoringService->device().state.lastSeen;
 }
 
+QString TelemetryViewModel::selectedKey() const
+{
+    return metricCatalog().at(m_index).key;
+}
+
+QVariantList TelemetryViewModel::metrics() const
+{
+    QVariantList result;
+    for (const auto &metric : metricCatalog()) {
+        const auto rule = m_monitoringService->alarmRule(metric.key);
+        const auto alarm = m_monitoringService->currentAlarm(metric.key);
+        result.append(QVariantMap{{"key", metric.key}, {"label", metric.label}, {"unit", metric.unit},
+                                  {"threshold", rule.threshold}, {"enabled", rule.enabled},
+                                  {"active", alarm.has_value()}});
+    }
+    return result;
+}
+
+void TelemetryViewModel::setMetricIndex(int index)
+{
+    if (index < 0 || index >= metricCatalog().size() || index == m_index)
+        return;
+    m_index = index;
+    emit metricChanged();
+    emit telemetryChanged();
+    emit thresholdChanged();
+    emit alarmChanged();
+}
+
+QString TelemetryViewModel::deviceAlarmState() const
+{
+    bool acknowledged = false;
+    for (const auto &key : m_monitoringService->metricKeys()) {
+        if (const auto alarm = m_monitoringService->currentAlarm(key)) {
+            if (alarm->state == AlarmState::Active)
+                return QStringLiteral("Active");
+            acknowledged = true;
+        }
+    }
+    return acknowledged ? QStringLiteral("Acknowledged") : QStringLiteral("Normal");
+}
+
+double TelemetryViewModel::currentValue() const
+{
+    const auto sample = m_monitoringService->lastSample(selectedKey());
+    return sample ? sample->value : 0;
+}
+
 double TelemetryViewModel::currentTemperature() const noexcept
 {
-    return m_currentTemperature;
+    const auto sample = m_monitoringService->lastSample(QStringLiteral("temperature"));
+    return sample ? sample->value : 0;
+}
+
+QVariantList TelemetryViewModel::values(const QString &key) const
+{
+    QVariantList result;
+    const auto samples = m_monitoringService->recentSamples(key);
+    result.reserve(samples.size());
+    for (const auto &sample : samples)
+        result.append(sample.value);
+    return result;
+}
+
+QVariantList TelemetryViewModel::series() const
+{
+    return values(selectedKey());
 }
 
 QVariantList TelemetryViewModel::temperatureSeries() const
 {
-    return m_temperatureSeries;
+    return values(QStringLiteral("temperature"));
 }
 
 qint64 TelemetryViewModel::sampleCount() const noexcept
 {
-    return m_sampleCount;
+    return m_monitoringService->sampleCount(selectedKey());
 }
 
 QString TelemetryViewModel::lastUpdate() const
 {
-    return m_lastUpdate;
+    const auto sample = m_monitoringService->lastSample(selectedKey());
+    return sample ? sample->timestamp.toLocalTime().toString(QStringLiteral("HH:mm:ss"))
+                  : QStringLiteral("\u2014");
 }
 
 bool TelemetryViewModel::online() const noexcept
@@ -158,57 +228,65 @@ QString TelemetryViewModel::statusText() const
 
 double TelemetryViewModel::alarmThreshold() const noexcept
 {
-    return m_monitoringService->alarmRule().threshold;
+    return m_monitoringService->alarmRule(selectedKey()).threshold;
 }
 
 bool TelemetryViewModel::ruleEnabled() const
 {
-    return m_monitoringService->alarmRule().enabled;
+    return m_monitoringService->alarmRule(selectedKey()).enabled;
 }
 
 bool TelemetryViewModel::alarmConditionMet() const
 {
-    return m_monitoringService->alarmConditionMet();
+    return m_monitoringService->alarmConditionMet(selectedKey());
 }
 
 bool TelemetryViewModel::alarmActive() const noexcept
 {
-    const std::optional<Alarm> &alarm = m_monitoringService->currentAlarm();
+    const std::optional<Alarm> &alarm = m_monitoringService->currentAlarm(selectedKey());
     return alarm.has_value() && alarm->state != AlarmState::Resolved;
 }
 
 bool TelemetryViewModel::alarmAcknowledged() const noexcept
 {
-    const std::optional<Alarm> &alarm = m_monitoringService->currentAlarm();
+    const std::optional<Alarm> &alarm = m_monitoringService->currentAlarm(selectedKey());
     return alarmActive() && alarm->state == AlarmState::Acknowledged;
 }
 
 QString TelemetryViewModel::alarmMessage() const
 {
     if (!alarmActive()) {
-        return ruleEnabled() ? QStringLiteral("All measurements are within the permitted range")
-                             : QStringLiteral("Temperature alarms are disabled.");
+        return ruleEnabled() ? QStringLiteral("No active alarm for this metric")
+                             : QStringLiteral("Alarms disabled for this metric.");
     }
 
     if (alarmAcknowledged()) {
         return QStringLiteral("Alarm acknowledged by the operator");
     }
 
-    const Alarm &alarm = *m_monitoringService->currentAlarm();
-    return QStringLiteral("Temperature %1 \u00B0C triggered the %2 \u00B0C threshold")
-        .arg(alarm.measuredValue, 0, 'f', 1)
-        .arg(alarm.threshold, 0, 'f', 0);
+    const auto &alarm = m_monitoringService->currentAlarm(selectedKey());
+    const auto &metric = metricCatalog().at(m_index);
+    return QStringLiteral("%1 %2 %3 triggered the %4 %3 threshold")
+        .arg(metric.label).arg(alarm->measuredValue, 0, 'f', metric.key == "rpm" ? 0 : 2)
+        .arg(metric.unit).arg(alarm->threshold);
+}
+
+void TelemetryViewModel::setRuleEnabled(bool enabled)
+{
+    auto rule = m_monitoringService->alarmRule(selectedKey());
+    rule.enabled = enabled;
+    if (!m_monitoringService->setAlarmRule(rule))
+        emit thresholdChanged();
 }
 
 void TelemetryViewModel::setAlarmThreshold(double threshold)
 {
-    const double normalizedThreshold = qBound(40.0, threshold, 120.0);
-    AlarmRule alarmRule = m_monitoringService->alarmRule();
-    if (qFuzzyCompare(alarmRule.threshold, normalizedThreshold)) {
+    AlarmRule alarmRule = m_monitoringService->alarmRule(selectedKey());
+    if (qFuzzyCompare(alarmRule.threshold, threshold)) {
         return;
     }
 
-    alarmRule.threshold = normalizedThreshold;
+    alarmRule.threshold = threshold;
     if (!m_monitoringService->setAlarmRule(alarmRule)) {
         emit thresholdChanged();
     }
@@ -226,7 +304,7 @@ void TelemetryViewModel::stopMonitoring()
 
 void TelemetryViewModel::acknowledgeAlarm()
 {
-    m_monitoringService->acknowledgeAlarm();
+    m_monitoringService->acknowledgeAlarm(selectedKey());
 }
 
 QString TelemetryViewModel::persistenceErrorMessage() const
@@ -251,39 +329,15 @@ void TelemetryViewModel::setPersistenceErrorMessage(const QString &message)
 
 void TelemetryViewModel::onSampleAccepted(const TelemetrySample &sample)
 {
-    if (sample.metricKey != QStringLiteral("temperature")) {
-        return;
-    }
-
-    m_currentTemperature = sample.value;
-    m_temperatureSeries.append(sample.value);
-    if (m_temperatureSeries.size() > maximumVisibleSamples) {
-        m_temperatureSeries.removeFirst();
-    }
-
-    ++m_sampleCount;
-    m_lastUpdate = sample.timestamp.toLocalTime().toString(QStringLiteral("HH:mm:ss"));
-    emit telemetryChanged();
+    notifyMetric(sample.metricKey);
 }
 
-void TelemetryViewModel::onHistoryRestored(
-    const QList<TelemetrySample> &samples,
-    qint64 totalSampleCount)
+void TelemetryViewModel::notifyMetric(const QString &key)
 {
-    m_temperatureSeries.clear();
-    for (const TelemetrySample &sample : samples) {
-        if (sample.metricKey == QStringLiteral("temperature")) {
-            m_temperatureSeries.append(sample.value);
-        }
-    }
-
-    m_sampleCount = totalSampleCount;
-    if (!samples.isEmpty()) {
-        const TelemetrySample &latestSample = samples.constLast();
-        m_currentTemperature = latestSample.value;
-        m_lastUpdate = latestSample.timestamp.toLocalTime().toString(QStringLiteral("HH:mm:ss"));
-    }
-    emit telemetryChanged();
+    if (key == QStringLiteral("temperature"))
+        emit temperatureChanged();
+    if (key == selectedKey())
+        emit telemetryChanged();
 }
 
 void TelemetryViewModel::onDeviceStatusChanged(DeviceStatus status)

@@ -14,8 +14,8 @@ Version 1.3.0 monitors simulated devices and external MQTT publishers side by si
 
 ## Features
 
-- **Live monitoring:** temperature samples every 500 ms, a rolling chart of the latest 120 measurements and connection status.
-- **Alarm management:** configurable temperature threshold, alarm creation, operator acknowledgement and automatic resolution.
+- **Live monitoring:** seven simulated metrics every 500 ms, a separate rolling chart of the latest 120 readings per metric and device connection status.
+- **Alarm management:** configurable thresholds per metric, alarm creation, operator acknowledgement and automatic resolution.
 - **Asynchronous persistence:** a dedicated Qt worker thread, bounded telemetry and alarm queues, batched SQLite transactions and periodic flushing.
 - **Persistent storage:** SQLite with WAL, versioned schema migrations and restoration of recent telemetry and unresolved alarms on startup.
 - **Retention policy:** configurable history retention and background cleanup.
@@ -23,7 +23,7 @@ Version 1.3.0 monitors simulated devices and external MQTT publishers side by si
 
 ## Alarm workflow
 
-The operator can change the temperature threshold, acknowledge an active alarm and start or stop monitoring. Alarm state is published to the dashboard after a successful database write. If a temperature exceeds the threshold but no alarm has been recorded, the interface indicates that condition separately.
+The operator can select a metric, configure its threshold, enable or disable its rule, acknowledge an active alarm and start or stop monitoring. Alarm state is published to the dashboard after a successful database write. If a measurement matches its rule but no alarm has been recorded, the interface indicates that condition separately.
 
 ![Dashboard with an active high-temperature alarm](docs/screenshots/active-alarm.png)
 
@@ -102,13 +102,13 @@ Use only trusted test networks and credentials.
 
 Migration 3 creates `devices` and `alarm_rules` in one transaction. It inserts the three original simulators with their existing UUIDs and a critical temperature rule above 80 °C. Subsequent launches respect changes to the catalog, including an empty catalog.
 
-`IDeviceRepository` and `IAlarmRuleRepository` provide access through `SqliteDeviceRepository` and `SqliteAlarmRuleRepository`. Each device can have one rule per metric. The dashboard uses the temperature rule. Missing or disabled rules do not trigger alarms. A threshold edit takes effect after SQLite accepts it. Removing a device deletes its rules and retains historical measurements and alarm records.
+`IDeviceRepository` and `IAlarmRuleRepository` provide access through `SqliteDeviceRepository` and `SqliteAlarmRuleRepository`. Each device can have one rule per metric. The live and history dashboards use the rule for the selected metric. Missing or disabled rules do not trigger alarms. A threshold edit takes effect after SQLite accepts it. Removing a device deletes its rules and retains historical measurements and alarm records.
 
 `TransportFactory::create` selects a stopped adapter from `DeviceConfig`. Each session owns its transport and lends it to `MonitoringService`. Disabled devices with supported transports remain visible and can load history. Start and Stop affect the current session without changing the saved enabled flag.
 
 On normal exit, `QSettings` saves the window size, maximized state, light or dark theme and selected device UUID. If the selected device is unavailable on startup, the dashboard selects the first available device.
 
-`DeviceState` holds the connection status and `lastSeen`, the UTC time when the service received the latest live sample of any metric. It starts unset each session and survives a stop. The dashboard's “Last update” shows the temperature sample's own timestamp, which can come from restored history.
+`DeviceState` holds the connection status and `lastSeen`, the UTC time when the service received the latest live sample of any metric. It starts unset each session and survives a stop. The dashboard's “Last update” shows the selected metric's own timestamp, which can come from restored history.
 
 ### MQTT v1 telemetry
 
@@ -211,9 +211,35 @@ their counter across restarts. Duplicate and out-of-order frames are dropped.
 
 The client ignores unknown metrics, unexpected topics and payloads over 64 KiB.
 Each frame needs at least one recognized finite number. A malformed known metric
-rejects the entire frame without consuming its sequence. Temperature is in °C
-(minimum −273.15), humidity in % (0–100), and voltage in V. All three are
-stored. Only temperature feeds the chart and alarm rule.
+rejects the entire frame without consuming its sequence. Publishers can send
+any subset of the following keys in a frame.
+
+- `temperature` in °C (minimum -273.15)
+- `humidity` in % (0-100)
+- `voltage` in V
+- `current` in A
+- `rpm` in revolutions per minute
+- `pressure` in bar
+- `vibration` in mm/s
+
+### Multi-metric monitoring
+
+Each device tracks its latest reading, count, bounded live history, rule and
+unresolved alarm independently for each metric. A missing metric in an MQTT
+frame leaves its last reading unchanged. The built-in simulator generates all
+seven metrics. The external Python publisher sends the first three.
+
+Select a metric above the live chart to edit its threshold. You can set a
+threshold while the rule is off, then switch it on to evaluate the last
+reading. New rules default to a strict greater-than comparison. Existing
+comparison operators and severity levels survive edits. Missing rules start
+disabled. A dot marks each metric with an unresolved alarm. Acknowledgement
+only applies to the selected metric. The device list reports an active alarm
+until all outstanding alarms are acknowledged or resolved.
+
+At startup the fleet loads all saved rules per device and restores recent
+readings and unresolved alarms by device UUID and metric key. Changing the
+selected metric does not restart the transport or reset other channels.
 
 ### Asynchronous persistence
 
@@ -227,9 +253,8 @@ stored. Only temperature feeds the chart and alarm rule.
 ### History dashboard
 
 Open **History** in the header and choose a device in the sidebar. Select
-temperature, humidity or voltage and a rolling 1h, 24h, 7d or 30d window.
-The simulator publishes temperature only. The chart uses local time and
-the current enabled temperature alarm threshold. Historical rule changes
+one of the seven metrics and a rolling 1h, 24h, 7d or 30d window.
+The chart uses local time and shows the currently enabled threshold for the selected metric. Historical rule changes
 are not reconstructed.
 
 Scroll over the plot to zoom around the pointer, drag horizontally to pan,

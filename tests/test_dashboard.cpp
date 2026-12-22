@@ -144,6 +144,29 @@ void TestDashboard::switchesLiveDevicesAndRoutesCommands()
     QTRY_VERIFY(devices[0]->sampleCount() >= 2 && devices[1]->sampleCount() >= 2
                 && devices[2]->sampleCount() >= 2);
     QCOMPARE(read("onlineCount", "text").toString(), QStringLiteral("3 Online"));
+    QVERIFY(click("live_pressure"));
+    QCOMPARE(read("temperatureCard", "label").toString(), QStringLiteral("Pressure"));
+    QVERIFY(read("temperatureCard", "value").toString().endsWith(" bar"));
+    QVERIFY(!devices[0]->ruleEnabled());
+    devices[0]->setAlarmThreshold(3.75);
+    QCOMPARE(read("thresholdInput", "value").toInt(), 375);
+    QCOMPARE(read("thresholdInput", "suffix").toString(), QStringLiteral("bar"));
+    QVERIFY(click("ruleToggle"));
+    QTRY_VERIFY(devices[0]->alarmActive());
+    QCOMPARE(read("temperatureChart", "threshold").toDouble(), 3.75);
+    auto *thresholdInput = find("thresholdInput");
+    QVERIFY(thresholdInput);
+    const auto increment = thresholdInput->mapToScene(
+        QPointF(thresholdInput->width() - 15, thresholdInput->height() / 2));
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, increment.toPoint());
+    QTRY_COMPARE(devices[0]->alarmThreshold(), 3.76);
+    QCOMPARE(rules.rule(devices[0]->deviceId(), "pressure")->threshold, 3.76);
+    QVERIFY(click("acknowledgeButton"));
+    QTRY_VERIFY(devices[0]->alarmAcknowledged());
+    QVERIFY(click("live_temperature"));
+    QVERIFY(devices[0]->alarmActive());
+    QVERIFY(!devices[0]->alarmAcknowledged());
+    QCOMPARE(devices[0]->alarmThreshold(), 40.);
     QVERIFY(click("deviceSelector1"));
     QVERIFY(click("acknowledgeButton"));
     QTRY_VERIFY(devices[1]->alarmAcknowledged());

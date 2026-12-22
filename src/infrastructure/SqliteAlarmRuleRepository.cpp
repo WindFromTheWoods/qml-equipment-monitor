@@ -33,6 +33,24 @@ bool validRule(const AlarmRule &rule)
         && rule.severity <= AlarmSeverity::Critical;
 }
 
+std::optional<AlarmRule> decodeRule(const QSqlQuery &query, QString *error)
+{
+    AlarmRule result;
+    result.metricKey = query.value(5).toString();
+    result.id = query.value(0).toLongLong();
+    result.threshold = query.value(1).toDouble();
+    result.operation = static_cast<ComparisonOperation>(query.value(2).toInt());
+    result.severity = static_cast<AlarmSeverity>(query.value(3).toInt());
+    result.enabled = query.value(4).toBool();
+    if (!validRule(result)) {
+        if (error) {
+            *error = QStringLiteral("Invalid stored alarm rule %1.").arg(result.id);
+        }
+        return std::nullopt;
+    }
+    return result;
+}
+
 } // namespace
 
 SqliteAlarmRuleRepository::SqliteAlarmRuleRepository(SqliteDatabase *database)
@@ -49,7 +67,7 @@ std::optional<AlarmRule> SqliteAlarmRuleRepository::rule(
     }
     QSqlQuery query(m_database->connection());
     query.prepare(QStringLiteral(
-        "SELECT id,threshold,comparison,severity,enabled FROM alarm_rules "
+        "SELECT id,threshold,comparison,severity,enabled,metric_key FROM alarm_rules "
         "WHERE device_id=:device_id AND metric_key=:metric_key"));
     query.bindValue(QStringLiteral(":device_id"), deviceId.toString(QUuid::WithoutBraces));
     query.bindValue(QStringLiteral(":metric_key"), metricKey);
@@ -60,20 +78,32 @@ std::optional<AlarmRule> SqliteAlarmRuleRepository::rule(
         return std::nullopt;
     }
 
-    AlarmRule result;
-    result.metricKey = metricKey;
-    result.id = query.value(0).toLongLong();
-    result.threshold = query.value(1).toDouble();
-    result.operation = static_cast<ComparisonOperation>(query.value(2).toInt());
-    result.severity = static_cast<AlarmSeverity>(query.value(3).toInt());
-    result.enabled = query.value(4).toBool();
-    if (!validRule(result)) {
-        if (error) {
-            *error = QStringLiteral("Invalid stored alarm rule %1.").arg(result.id);
+    return decodeRule(query, error);
+}
+
+QList<AlarmRule> SqliteAlarmRuleRepository::rulesForDevice(const QUuid &deviceId, QString *error) const
+{
+    if (error)
+        error->clear();
+    QSqlQuery query(m_database->connection());
+    query.prepare(QStringLiteral(
+        "SELECT id,threshold,comparison,severity,enabled,metric_key FROM alarm_rules "
+        "WHERE device_id=:device_id ORDER BY metric_key"));
+    query.bindValue(QStringLiteral(":device_id"), deviceId.toString(QUuid::WithoutBraces));
+    QList<AlarmRule> result;
+    if (query.exec()) {
+        while (query.next()) {
+            const auto rule = decodeRule(query, error);
+            if (!rule)
+                return {};
+            result.append(*rule);
         }
-        return std::nullopt;
+        if (!query.lastError().isValid())
+            return result;
     }
-    return result;
+    if (error)
+        *error = query.lastError().text();
+    return {};
 }
 
 bool SqliteAlarmRuleRepository::save(

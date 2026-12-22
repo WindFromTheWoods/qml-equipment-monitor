@@ -29,6 +29,21 @@ class TestMqttParser final : public QObject {
     }
 
 private slots:
+    void decodesIndustrialMetrics()
+    {
+        MqttMessages decoder(id);
+        auto data = frame();
+        data["metrics"] = QJsonObject{{"pressure", 6.25}, {"current", 2.5},
+                                      {"rpm", 1500}, {"vibration", 1.4}};
+        const auto samples = decoder.telemetry(encode(data));
+        QCOMPARE(samples.size(), 4);
+        QCOMPARE(samples[0].unit, "A");
+        QCOMPARE(samples[1].unit, "rpm");
+        QCOMPARE(samples[2].unit, "bar");
+        QCOMPARE(samples[3].unit, "mm/s");
+        QCOMPARE(samples[2].value, 6.25);
+    }
+
     /** @brief Verifies field mapping, units and UTC normalization of each measurement. */
     void decodesMeasurements()
     {

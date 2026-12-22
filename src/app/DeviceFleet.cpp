@@ -26,10 +26,10 @@ struct DeviceFleet::Session {
 
     /** @brief Binds the owned transport and shared storage to this device. */
     Session(std::unique_ptr<IDeviceTransport> source, const DeviceConfig &config,
-            const AlarmRule &rule, IAlarmRuleRepository &rules,
+            const QList<AlarmRule> &deviceRules, IAlarmRuleRepository &rules,
             ITelemetryWriter *writer, ITelemetryRepository *history, IAlarmRepository *alarms)
         : transport(std::move(source))
-        , service(transport.get(), writer, history, alarms, config, rule, &rules)
+        , service(transport.get(), writer, history, alarms, config, deviceRules, &rules)
         , viewModel(&service)
     {
     }
@@ -62,15 +62,11 @@ bool DeviceFleet::loadConfiguration(
             qWarning() << "Unsupported transport for" << device.name;
             continue;
         }
-        const auto metric = QStringLiteral("temperature");
-        const auto rule = rules.rule(device.id, metric, &error);
-        if (!error.isEmpty()) {
+        const auto deviceRules = rules.rulesForDevice(device.id, &error);
+        if (!error.isEmpty())
             return false;
-        }
-        // A missing rule must not silently enable alarms on the next launch.
-        const AlarmRule inactive{.metricKey = metric, .threshold = 80.0, .enabled = false};
         sessions.push_back(std::make_unique<Session>(
-            std::move(transport), device, rule.value_or(inactive), rules,
+            std::move(transport), device, deviceRules, rules,
             m_writer, m_history, m_alarms));
     }
     m_catalog = &catalog;
@@ -124,8 +120,10 @@ bool DeviceFleet::addDevice(const DeviceConfig &config, QString &error, const QB
         error = QStringLiteral("Transport unavailable in this build.");
         return false;
     }
-    const AlarmRule rule{.metricKey = QStringLiteral("temperature"), .threshold = 80.0, .enabled = false};
-    auto session = std::make_unique<Session>(std::move(source), config, rule, *m_rules,
+    const auto deviceRules = m_rules->rulesForDevice(config.id, &error);
+    if (!error.isEmpty())
+        return false;
+    auto session = std::make_unique<Session>(std::move(source), config, deviceRules, *m_rules,
                                              m_writer, m_history, m_alarms);
     session->password = password;
     if (!session->service.restoreHistory()) {
