@@ -8,7 +8,7 @@
 
 A cross-platform desktop application for industrial equipment monitoring, built with modern C++, Qt 6 and QML. It combines live telemetry visualization, persistent alarm management and asynchronous SQLite storage in a layered architecture.
 
-Version 1.3.0 monitors simulated devices and external MQTT publishers side by side. Build with `-DEQUIPMENT_WITH_MQTT=ON` and Eclipse Paho C to receive live telemetry. The default simulator-only build starts with three example devices. Use **Manage devices** to update the catalog without restarting. The header counts devices receiving live data, including those in alarm.
+Version 1.4.0 adds a telemetry history dashboard, per-metric alarm rules, alarm history and CSV export. The application monitors simulated devices and external MQTT publishers side by side. Build with `-DEQUIPMENT_WITH_MQTT=ON` and Eclipse Paho C to receive live telemetry. The default simulator-only build starts with three example devices. Use **Manage devices** to update the catalog without restarting. The header counts devices receiving live data, including those in alarm.
 
 ![Equipment Monitor — live telemetry dashboard](docs/screenshots/dashboard.png)
 
@@ -424,7 +424,7 @@ The project runs eight CTest suites by default and nine in MQTT builds.
 
 The [CI workflow](https://github.com/WindFromTheWoods/qml-equipment-monitor/actions/workflows/ci.yml) builds and tests the project on Linux/GCC, Windows/MSVC 2022 and Windows/MinGW 13.1. It also runs QML linting, generates API documentation on Linux and packages Windows runtime artifacts on successful builds.
 
-For current Windows builds, see the artifacts attached to successful [GitHub Actions runs](https://github.com/WindFromTheWoods/qml-equipment-monitor/actions). Artifacts are retained for 14 days. The existing tagged release predates the current persistence implementation.
+For current Windows builds, see the artifacts attached to successful [GitHub Actions runs](https://github.com/WindFromTheWoods/qml-equipment-monitor/actions). Artifacts are retained for 14 days. Published builds and checksums are available on the [Releases page](https://github.com/WindFromTheWoods/qml-equipment-monitor/releases).
 
 ### API documentation
 
@@ -446,12 +446,16 @@ Open `build/docs/html/index.html`.
 - [x] Multi-device monitoring with QAbstractListModel
 - [x] Optional MQTT v1 telemetry and device status
 - [x] Persistent device configuration, per-device thresholds and dashboard preferences
-- [ ] Browse alarm history
+- [x] Browse alarm history
 - [ ] Persistence metrics and performance benchmarks
 
 ## Current scope
 
 This portfolio project supports simulation and read-only MQTT telemetry. Remote device control is outside its current scope. It is not intended for safety-critical production use.
+
+## Automated releases
+
+Push a commit to `main` with the single-line message `Release vX.Y.Z` matching the CMake project version. After all CI jobs pass, GitHub Actions verifies the archives, creates an annotated tag on the tested commit and publishes both Windows packages with SHA-256 checksums. Pushing a version tag directly also runs the release workflow.
 
 ## Author and license
 

@@ -10,7 +10,7 @@ permissions:
 jobs:
   publish:
     name: Publish GitHub release
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v')))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -23,19 +23,42 @@ jobs:
           persist-credentials: false
 
       - name: Verify release version
-        run: bash .github/scripts/verify-version.sh "$GITHUB_REF_NAME"
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            tag="${MESSAGE#Release }"
+          fi
+          bash .github/scripts/verify-version.sh "$tag"
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
 
       - name: Download artifacts and create archives
-        run: bash .github/scripts/create-archives.sh
+        run: bash .github/scripts/create-archives.sh "$RELEASE_TAG"
+
+      - name: Tag the tested commit
+        if: github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          if gh api "$repo/git/ref/tags/$RELEASE_TAG" --silent 2>/dev/null; then
+            # A retry may reuse the same tag, but must never move it.
+            test "$(gh api "$repo/commits/$RELEASE_TAG" --jq .sha)" = "$GITHUB_SHA"
+          else
+            sha=$(gh api "$repo/git/tags" -f tag="$RELEASE_TAG" \
+              -f message="Equipment Monitor $RELEASE_TAG" -f object="$GITHUB_SHA" -f type=commit --jq .sha)
+            gh api "$repo/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$sha"
+          fi
 
       - name: Publish release
         shell: bash
         run: |
           set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" \
+          gh release create "$RELEASE_TAG" \
             dist/*.zip dist/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --generate-notes \
-            --title "Equipment Monitor $GITHUB_REF_NAME" \
+            --title "Equipment Monitor $RELEASE_TAG" \
             --latest

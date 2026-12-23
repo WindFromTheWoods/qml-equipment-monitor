@@ -3,15 +3,15 @@ set -euo pipefail
 
 : "${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}"
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
-: "${GITHUB_REF_NAME:?GITHUB_REF_NAME is required}"
+tag="${1:-${GITHUB_REF_NAME:?GITHUB_REF_NAME is required}}"
 
-bash .github/scripts/verify-version.sh "$GITHUB_REF_NAME"
+bash .github/scripts/verify-version.sh "$tag"
 
 mkdir -p dist artifacts
 for compiler in msvc mingw; do
     artifact="equipment-monitor-windows-${compiler}-x64"
     directory="artifacts/${artifact}"
-    archive="$(pwd)/dist/equipment-monitor-${GITHUB_REF_NAME}-windows-${compiler}-x64.zip"
+    archive="$(pwd)/dist/equipment-monitor-${tag}-windows-${compiler}-x64.zip"
 
     if [[ -e "$archive" || -e "$directory" ]]; then
         echo "Output already exists; use a clean workspace." >&2
