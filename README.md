@@ -296,6 +296,24 @@ duplicates. QML receives at most 1,200 points. Hover shows a retained reading.
 Zooming requests fresh detail from storage. Live monitoring continues in the
 background.
 
+### CSV export
+
+In **History**, select a device and zoom or pan to the period you need.
+Choose **Export CSV** and either the selected metric or **All metrics**.
+The file contains every retained reading in the visible time window, ordered
+by timestamp and row ID. Chart downsampling does not affect the export.
+
+In **Alarms**, set the device, severity, status and time raised. Apply any
+date edits with **Search**, then choose **Export CSV**. The export includes
+all matching pages, newest first. Duration is in milliseconds. Open events
+use the export time as their end. Unknown dates and durations are empty.
+
+Both exports use UTF-8, comma separators, CRLF records, decimal points and
+UTC ISO 8601 timestamps with milliseconds. The start is inclusive and the end
+exclusive. A leading apostrophe protects formula-like text fields. Empty
+selections produce a header only. Each export reads committed data on a
+worker thread and replaces the destination only after a successful write.
+
 ### Telemetry history API
 
 The root window exposes `historyViewModel` for QML consumers. Call
@@ -399,6 +417,7 @@ The project runs eight CTest suites by default and nine in MQTT builds.
 - `DeviceManagement` registers and deletes active devices, reopens SQLite with fresh sessions and verifies configuration and history recovery.
 - `DeviceFleet`: registration, session teardown, signal disconnection, independent telemetry, alarms and recovery from a reopened database.
 - `Dashboard`: the QML sidebar, charts and controls with three live simulators running offscreen. Thresholds of 40, 45 and 120 °C give predictable active, acknowledged and normal states after acknowledging the second device.
+- `CsvExport`: raw readings, alarm pages, filters, escaping, cancellation and write failures.
 - `AlarmEngine`: rule evaluation, metric filtering and threshold behavior.
 - `SqlitePersistence`: migrations from schema versions 1 through 4, preservation of measurements and alarms across UUIDs, configuration, restart restoration and write failure handling.
 - `AsyncTelemetryWriter`: bounded queues, timer-based flushing, batch persistence of 5,000 samples, retention and cleanup retry behavior.

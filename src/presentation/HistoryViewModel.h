@@ -22,6 +22,7 @@ public:
 
     QVariantList samples() const { return m_samples; }
     QVariantList statistics() const { return m_statistics; }
+    TelemetryFilter filter() const { return m_filter; }
     bool loading() const { return m_loading; }
     QString errorMessage() const { return m_error; }
     bool hasNext() const { return m_next.has_value(); }

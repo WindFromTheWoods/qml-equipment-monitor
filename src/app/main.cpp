@@ -5,6 +5,7 @@
 
 #include "app/DeviceFleet.h"
 #include "app/DeviceManager.h"
+#include "app/ExportController.h"
 #include "infrastructure/AsyncTelemetryWriter.h"
 #include "infrastructure/SqliteAlarmRepository.h"
 #include "infrastructure/SqliteAlarmRuleRepository.h"
@@ -131,7 +132,9 @@ int main(int argc, char *argv[])
     equipment::AlarmHistoryViewModel alarmHistory([databasePath](const equipment::AlarmFilter &filter) {
         return equipment::SqliteAlarmRepository::readPage(databasePath, filter);
     });
+    equipment::ExportController csv(databasePath, retentionDays, historyViewModel, alarmHistory);
     QVariantMap initialProperties{
+        {QStringLiteral("csv"), QVariant::fromValue(&csv)},
         {QStringLiteral("alarmHistory"), QVariant::fromValue(&alarmHistory)},
         {QStringLiteral("historyViewModel"), QVariant::fromValue(&historyViewModel)},
         {QStringLiteral("deviceManager"), QVariant::fromValue(&deviceManager)},

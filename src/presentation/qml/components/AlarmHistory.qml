@@ -35,6 +35,9 @@ Popup {
     }
 
     required property var history
+    required property var csv
+    property string appliedStart: ""
+    property string appliedEnd: ""
     required property var devices
     width: Math.min(1040, parent.width - 36)
     height: Math.min(780, parent.height - 36)
@@ -43,6 +46,8 @@ Popup {
     readonly property var states: ["Active", "Acknowledged", "Resolved"]
 
     function search() {
+        appliedStart = start.text
+        appliedEnd = end.text
         list.positionViewAtBeginning()
         history.search(all.checked ? "" : String(device.currentValue),
                        severity.currentIndex - 1, status.currentIndex - 1, start.text, end.text)
@@ -93,6 +98,14 @@ Popup {
             }
             Item { Layout.fillWidth: true }
             Caption { text: "Local time  \u00b7  Filter by time raised" }
+            CsvExportButton {
+                objectName: "exportAlarms"
+                csv: popup.csv
+                enabled: !popup.csv.busy && !popup.history.errorMessage
+                         && start.text === popup.appliedStart && end.text === popup.appliedEnd
+                ToolTip.visible: hovered && !enabled
+                ToolTip.text: "Apply valid filters with Search before exporting."
+            }
             Action { objectName: "closeJournal"; text: "Close"; onClicked: popup.close() }
         }
         RowLayout {

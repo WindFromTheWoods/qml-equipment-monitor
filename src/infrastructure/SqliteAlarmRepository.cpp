@@ -136,16 +136,17 @@ std::optional<Alarm> SqliteAlarmRepository::activeAlarm(
     return decodeAlarm(query);
 }
 
-AlarmPage SqliteAlarmRepository::readPage(const QString &path, const AlarmFilter &filter)
-{
-    if (filter.limit < 1 || filter.limit > 500
-        || (filter.from.isValid() && filter.until.isValid() && filter.from >= filter.until))
-        return {.error = QStringLiteral("Invalid alarm period or page size.")};
+namespace {
 
+QString visitAlarms(const QString &path, const AlarmFilter &filter, bool paged,
+                    const SqliteAlarmRepository::Visitor &visit)
+{
+    if (filter.from.isValid() && filter.until.isValid() && filter.from >= filter.until)
+        return QStringLiteral("Invalid alarm period.");
     SqliteDatabase db(path);
     QString error;
     if (!db.openReadOnly(&error))
-        return {.error = error};
+        return error;
     QString sql = QStringLiteral(
         "SELECT a.id,a.device_id,a.metric_key,a.measured_value,a.threshold,a.severity,a.state,"
         "a.raised_at_utc,a.acknowledged_at_utc,a.resolved_at_utc,COALESCE(d.name,a.device_id) "
@@ -175,27 +176,48 @@ AlarmPage SqliteAlarmRepository::readPage(const QString &path, const AlarmFilter
         sql += " AND (a.raised_at_utc,a.id)<(?,?)";
         args << timestamp(filter.before->raisedAt) << filter.before->id.toString(QUuid::WithoutBraces);
     }
-    sql += " ORDER BY a.raised_at_utc DESC,a.id DESC LIMIT ?";
-    args << filter.limit + 1;
+    sql += " ORDER BY a.raised_at_utc DESC,a.id DESC";
+    if (paged) {
+        sql += " LIMIT ?";
+        args << filter.limit + 1;
+    }
     QSqlQuery query(db.connection());
     query.setForwardOnly(true);
     if (!query.prepare(sql))
-        return {.error = query.lastError().text()};
+        return query.lastError().text();
     for (const auto &arg : args)
         query.addBindValue(arg);
     if (!query.exec())
-        return {.error = query.lastError().text()};
-    AlarmPage page;
+        return query.lastError().text();
     while (query.next()) {
+        if (!visit(AlarmEntry{decodeAlarm(query), query.value(10).toString()}))
+            break;
+    }
+    return query.lastError().isValid() ? query.lastError().text() : QString{};
+}
+
+} // namespace
+
+QString SqliteAlarmRepository::visitAll(const QString &path, AlarmFilter filter, const Visitor &visit)
+{
+    filter.before.reset();
+    return visitAlarms(path, filter, false, visit);
+}
+
+AlarmPage SqliteAlarmRepository::readPage(const QString &path, const AlarmFilter &filter)
+{
+    if (filter.limit < 1 || filter.limit > 500)
+        return {.error = QStringLiteral("Invalid alarm page size.")};
+    AlarmPage page;
+    page.error = visitAlarms(path, filter, true, [&](const AlarmEntry &entry) {
         if (page.entries.size() == filter.limit) {
             const auto &last = page.entries.last().alarm;
             page.next = AlarmCursor{last.raisedAt, last.id};
-            break;
+            return false;
         }
-        page.entries.append(AlarmEntry{decodeAlarm(query), query.value(10).toString()});
-    }
-    if (query.lastError().isValid())
-        return {.error = query.lastError().text()};
+        page.entries.append(entry);
+        return true;
+    });
     return page;
 }
 

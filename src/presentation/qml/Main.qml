@@ -7,6 +7,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Templates as T
 import QtQuick.Layouts
 
 ApplicationWindow {
@@ -25,8 +26,64 @@ ApplicationWindow {
     required property var deviceManager
     required property var historyViewModel
     required property var alarmHistory
+    required property var csv
+    Popup {
+        id: exportStatus
+        parent: T.Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(490, parent.width - 40)
+        height: exportBody.implicitHeight + 40
+        padding: 20
+        modal: true
+        closePolicy: root.csv.busy ? Popup.NoAutoClose : Popup.CloseOnEscape
+        property string result: ""
+        property string detail: ""
+        background: Rectangle {
+            color: Theme.panelColor
+            border.color: Theme.inputBorder
+            radius: Theme.panelRadius
+        }
+        Connections {
+            target: root.csv
+            function onBusyChanged() {
+                if (root.csv.busy)
+                    exportStatus.open()
+            }
+            function onFinished(count, path, error) {
+                exportStatus.result = error ? "CSV export stopped" : "Exported " + count + (count === 1 ? " row" : " rows")
+                exportStatus.detail = error || path
+                exportStatus.open()
+            }
+        }
+        ColumnLayout {
+            id: exportBody
+            width: exportStatus.availableWidth
+            spacing: 14
+            Text {
+                text: root.csv.busy ? "Exporting CSV\u2026" : exportStatus.result
+                font.pixelSize: 18
+                font.weight: Font.DemiBold
+                color: Theme.primaryText
+            }
+            Text {
+                visible: !root.csv.busy
+                Layout.fillWidth: true
+                text: exportStatus.detail
+                textFormat: Text.PlainText
+                wrapMode: Text.WrapAnywhere
+                color: Theme.secondaryText
+            }
+            AppButton {
+                objectName: "csvResultButton"
+                Layout.alignment: Qt.AlignRight
+                text: root.csv.busy ? "Cancel" : "Close"
+                onClicked: root.csv.busy ? root.csv.cancel() : exportStatus.close()
+            }
+        }
+    }
     AlarmHistory {
         id: journal
+        csv: root.csv
         history: root.alarmHistory
         devices: root.deviceModel
     }
@@ -211,6 +268,7 @@ ApplicationWindow {
         id: historyPage
         HistoryDashboard {
             device: root.viewModel
+            csv: root.csv
             history: root.historyViewModel
         }
     }

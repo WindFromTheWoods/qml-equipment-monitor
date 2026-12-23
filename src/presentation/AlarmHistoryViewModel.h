@@ -22,6 +22,7 @@ public:
     ~AlarmHistoryViewModel() override;
 
     QVariantList entries() const { return m_entries; }
+    AlarmFilter filter() const { return m_filter; }
     bool loading() const { return m_loading; }
     QString errorMessage() const { return m_error; }
     int pageNumber() const { return int(m_previous.size()) + 1; }

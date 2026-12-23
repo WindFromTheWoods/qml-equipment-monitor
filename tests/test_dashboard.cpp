@@ -1,5 +1,6 @@
 #include "app/DeviceFleet.h"
 #include "app/DeviceManager.h"
+#include "app/ExportController.h"
 #include "infrastructure/AsyncTelemetryWriter.h"
 #include "infrastructure/SqliteAlarmRepository.h"
 #include "infrastructure/SqliteAlarmRuleRepository.h"
@@ -81,8 +82,10 @@ void TestDashboard::switchesLiveDevicesAndRoutesCommands()
     AlarmHistoryViewModel alarmHistory([path](const AlarmFilter &filter) {
         return SqliteAlarmRepository::readPage(path, filter);
     });
+    ExportController csv(path, 30, history, alarmHistory);
     QQmlApplicationEngine engine;
     engine.setInitialProperties({{QStringLiteral("deviceModel"), QVariant::fromValue(&model)},
+                                 {QStringLiteral("csv"), QVariant::fromValue(&csv)},
                                  {QStringLiteral("alarmHistory"), QVariant::fromValue(&alarmHistory)},
                                  {QStringLiteral("historyViewModel"), QVariant::fromValue(&history)},
                                  {QStringLiteral("deviceManager"), QVariant::fromValue(&manager)}});
@@ -110,6 +113,14 @@ void TestDashboard::switchesLiveDevicesAndRoutesCommands()
         {devices[1]->deviceId(), "humidity", 62, "%", now.addSecs(-300)}}));
     QVERIFY(click("historyToggle"));
     QTRY_COMPARE(read("historySamples", "text").toString(), QStringLiteral("2"));
+    QVERIFY(find("exportTelemetry") && find("exportTelemetry")->isEnabled());
+    QVERIFY(csv.prepareTelemetry(false));
+    const auto sampleFile = directory.filePath("history.csv");
+    csv.save(QUrl::fromLocalFile(sampleFile));
+    QTRY_VERIFY(!csv.busy());
+    QVERIFY(QFileInfo(sampleFile).size() > 0);
+    QTRY_VERIFY(find("csvResultButton") && find("csvResultButton")->isVisible());
+    QVERIFY(click("csvResultButton"));
     QCOMPARE(read("historyChart", "threshold").toDouble(), 40.);
     QVERIFY(read("historyChart", "ruleEnabled").toBool());
     QVERIFY(click("range_1h"));
@@ -183,7 +194,16 @@ void TestDashboard::switchesLiveDevicesAndRoutesCommands()
     QVERIFY(click("journalSearch"));
     QTRY_COMPARE(alarmHistory.entries().size(), 1);
     QCOMPARE(alarmHistory.entries().first().toMap()["metric"].toString(), "Pressure");
+    QVERIFY(find("exportAlarms") && find("exportAlarms")->isEnabled());
+    QVERIFY(csv.prepareAlarms());
+    const auto alarmFile = directory.filePath("alarms.csv");
+    csv.save(QUrl::fromLocalFile(alarmFile));
+    QTRY_VERIFY(!csv.busy());
+    QVERIFY(QFileInfo(alarmFile).size() > 0);
+    QTRY_VERIFY(find("csvResultButton") && find("csvResultButton")->isVisible());
+    QVERIFY(click("csvResultButton"));
     QVERIFY(find("journalFrom")->setProperty("text", QStringLiteral("invalid")));
+    QVERIFY(!find("exportAlarms")->isEnabled());
     QVERIFY(click("journalSearch"));
     QVERIFY(!alarmHistory.errorMessage().isEmpty());
     QVERIFY(click("closeJournal"));

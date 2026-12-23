@@ -8,6 +8,7 @@ ColumnLayout {
     objectName: "historyDashboard"
     required property var device
     required property var history
+    required property var csv
     readonly property var metrics: device?.metrics ?? []
     readonly property var ranges: [
         { label: "1h", hours: 1 }, { label: "24h", hours: 24 },
@@ -278,10 +279,16 @@ ColumnLayout {
                 }
                 Item { Layout.fillWidth: true }
                 Text {
-                    visible: parent.width >= 570
+                    visible: parent.width >= 710
                     text: "Scroll to zoom   \u00b7   Drag to pan"
                     color: Theme.secondaryText
                     font.pixelSize: 12
+                }
+                CsvExportButton {
+                    objectName: "exportTelemetry"
+                    csv: page.csv
+                    metric: page.metric.label
+                    enabled: !page.pending && !page.csv.busy && !page.history.errorMessage
                 }
             }
         }

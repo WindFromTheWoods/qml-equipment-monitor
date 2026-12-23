@@ -7,6 +7,7 @@
 
 #include "application/IAlarmRepository.h"
 #include "domain/AlarmHistory.h"
+#include <functional>
 
 namespace equipment {
 
@@ -36,6 +37,10 @@ public:
 
     // Open and release the reader on the calling worker thread.
     static AlarmPage readPage(const QString &path, const AlarmFilter &filter);
+
+    // A single forward-only query keeps the same snapshot throughout the export.
+    using Visitor = std::function<bool(const AlarmEntry &)>;
+    static QString visitAll(const QString &path, AlarmFilter filter, const Visitor &visit);
 
 private:
     SqliteDatabase *m_database; ///< Non-owning database wrapper pointer.

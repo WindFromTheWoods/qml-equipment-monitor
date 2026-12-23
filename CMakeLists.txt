@@ -59,6 +59,7 @@ target_link_libraries(equipment_application PUBLIC
 )
 
 qt_add_library(equipment_infrastructure STATIC
+    src/infrastructure/CsvExporter.cpp src/infrastructure/CsvExporter.h
     src/infrastructure/AsyncTelemetryWriter.cpp
     src/infrastructure/AsyncTelemetryWriter.h
     src/infrastructure/SimulatedTransport.cpp
@@ -121,6 +122,7 @@ target_link_libraries(equipment_presentation PUBLIC
 )
 
 add_library(equipment_fleet STATIC
+    src/app/ExportController.cpp src/app/ExportController.h
     src/app/DeviceFleet.cpp src/app/DeviceFleet.h
     src/app/DeviceManager.cpp src/app/DeviceManager.h
 )
@@ -162,6 +164,7 @@ set(dashboard_qml_files
     src/presentation/qml/components/StatusCard.qml
     src/presentation/qml/components/TemperatureChart.qml
     src/presentation/qml/components/AlarmHistory.qml
+    src/presentation/qml/components/CsvExportButton.qml
     src/presentation/qml/components/AlarmSettings.qml
     src/presentation/qml/components/AlarmPanel.qml
     src/presentation/qml/components/MonitoringControls.qml
@@ -194,6 +197,10 @@ target_link_libraries(equipment-monitor PRIVATE
 set_target_properties(equipment-monitor PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
+
+qt_add_executable(test_csv_export tests/test_csv_export.cpp)
+target_link_libraries(test_csv_export PRIVATE equipment_fleet Qt6::Test)
+add_test(NAME CsvExport COMMAND test_csv_export)
 
 qt_add_executable(test_history tests/test_history.cpp)
 target_link_libraries(test_history PRIVATE equipment_presentation equipment_infrastructure Qt6::Test)
