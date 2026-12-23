@@ -29,6 +29,7 @@ class TestMqttParser final : public QObject {
     }
 
 private slots:
+    /// Verifies the units and mapping of current, speed, pressure and vibration.
     void decodesIndustrialMetrics()
     {
         MqttMessages decoder(id);

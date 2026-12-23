@@ -14,6 +14,7 @@ class IAlarmRuleRepository {
 public:
     virtual ~IAlarmRuleRepository() = default;
 
+    /// Returns all saved rules for a device, including disabled rules.
     virtual QList<AlarmRule> rulesForDevice(const QUuid &deviceId, QString *error = nullptr) const = 0;
 
     /** An absent rule yields nullopt with an empty error string. */

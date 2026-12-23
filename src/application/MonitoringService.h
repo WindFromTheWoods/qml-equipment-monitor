@@ -61,19 +61,28 @@ public:
     /** @return The current transport connection state. */
     [[nodiscard]] DeviceStatus status() const noexcept;
 
+    /// Initializes independent channels from the saved rules for one device.
     MonitoringService(IDeviceTransport *transport, ITelemetryWriter *writer,
                       ITelemetryRepository *history, IAlarmRepository *alarms,
                       DeviceConfig config, const QList<AlarmRule> &rules,
                       IAlarmRuleRepository *store = nullptr, QObject *parent = nullptr);
 
-    // Empty key selects the initial metric for single-rule clients.
+    /// Empty key selects the initial metric for single-rule clients.
+    /// Returns the selected rule or a disabled rule for an unknown key.
     [[nodiscard]] AlarmRule alarmRule(const QString &key = {}) const;
+    /// Checks the latest reading and the required activation delay.
     [[nodiscard]] bool alarmConditionMet(const QString &key = {}) const;
+    /// Returns the most recently accepted or restored measurement.
     [[nodiscard]] const std::optional<TelemetrySample> &lastSample(const QString &key = {}) const;
+    /// Returns the unresolved alarm, including an acknowledged alarm.
     [[nodiscard]] const std::optional<Alarm> &currentAlarm(const QString &key = {}) const;
+    /// Returns the bounded live history in acquisition order.
     [[nodiscard]] QList<TelemetrySample> recentSamples(const QString &key) const;
+    /// Counts stored and subsequently accepted readings for the metric.
     [[nodiscard]] qint64 sampleCount(const QString &key) const;
+    /// Reports whether any channel has an unresolved alarm.
     [[nodiscard]] bool anyAlarmActive() const;
+    /// Lists registered channel keys, including channels without readings.
     [[nodiscard]] QStringList metricKeys() const { return m_channels.keys(); }
 
     /**
@@ -133,6 +142,7 @@ signals:
 
     /** @brief Reports that the alarm rule changed. */
     void alarmRuleChanged();
+    /// Identifies a metric whose history has finished loading.
     void metricHistoryRestored(const QString &key);
 
     /** @brief Reports that the current alarm lifecycle state changed. */
@@ -163,8 +173,10 @@ private:
     /**
      * @brief Updates the current alarm lifecycle for a sample.
      * @param sample Latest accepted telemetry sample.
+     * @param ruleEdited True for re-evaluation after a settings change.
      */
     void evaluateAlarm(const TelemetrySample &sample, bool ruleEdited = false);
+    /// Clears pending activation intervals on loss of monitoring continuity.
     void resetPending();
 
     /**
@@ -181,18 +193,20 @@ private:
     /** @brief Device identity, settings and transient state for this session. */
     Device m_device;
     AlarmEngine m_alarmEngine; ///< Stateless threshold evaluation service.
+    /// Holds live measurements and alarm state for one metric.
     struct Channel {
-        AlarmRule rule;
-        QDateTime violationSince;
-        std::optional<TelemetrySample> latest;
-        QList<TelemetrySample> samples;
-        qint64 count{0};
-        std::optional<Alarm> alarm;
+        AlarmRule rule; ///< Comparison and timing policy for this channel.
+        QDateTime violationSince; ///< Timestamp of the first consecutive violation, invalid when idle.
+        std::optional<TelemetrySample> latest; ///< Latest available sample for rule evaluation.
+        QList<TelemetrySample> samples; ///< Rolling chart buffer, oldest first.
+        qint64 count{0}; ///< Total readings including those outside the rolling buffer.
+        std::optional<Alarm> alarm; ///< Last committed unresolved alarm.
     };
+    /// Finds the given metric or the primary channel for an empty key.
     const Channel *channel(const QString &key) const;
-    QMap<QString, Channel> m_channels;
-    QString m_primary;
-    qsizetype m_capacity{120};
+    QMap<QString, Channel> m_channels; ///< Per-device state indexed by metric key.
+    QString m_primary; ///< Fallback metric for single-rule callers.
+    qsizetype m_capacity{120}; ///< Maximum samples retained per channel.
 };
 
 } // namespace equipment

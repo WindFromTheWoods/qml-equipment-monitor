@@ -34,10 +34,10 @@ struct Alarm {
     AlarmSeverity severity{AlarmSeverity::Warning}; ///< Operational severity.
     AlarmState state{AlarmState::Active}; ///< Current lifecycle state.
     QDateTime raisedAt; ///< UTC time at which the alarm was raised.
-    QDateTime acknowledgedAt{};
-    QDateTime resolvedAt{};
+    QDateTime acknowledgedAt{}; ///< UTC acknowledgement time, invalid if absent or unknown.
+    QDateTime resolvedAt{}; ///< UTC resolution time, invalid for open or undated legacy events.
 
-    // Legacy resolved events may not have a recorded end time.
+    /// Returns elapsed milliseconds through resolution or now, or -1 for missing dates.
     qint64 durationMs(const QDateTime &now = QDateTime::currentDateTimeUtc()) const
     {
         const auto end = state == AlarmState::Resolved ? resolvedAt : now;

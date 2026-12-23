@@ -110,6 +110,7 @@ class TestSqlitePersistence final : public QObject {
     Q_OBJECT
 
 private slots:
+    /// Checks delayed activation, hysteresis boundaries and persisted transition times.
     void delayedAlarmLifecycle()
     {
         QTemporaryDir directory;
@@ -175,6 +176,7 @@ private slots:
         QVERIFY(!service.setAlarmRule(rule));
     }
 
+    /// Verifies combined journal filters and pagination across tied timestamps.
     void filtersAlarmJournal()
     {
         QTemporaryDir directory;
@@ -224,6 +226,7 @@ private slots:
         QVERIFY(SqliteAlarmRepository::readPage(path, filter).entries.isEmpty());
     }
 
+    /// Checks independent alarm lifecycles, bounded buffers and rule restoration.
     void isolatesMetricStateAndRestoresRules()
     {
         QTemporaryDir directory;

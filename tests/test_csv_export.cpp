@@ -13,9 +13,11 @@
 
 using namespace equipment;
 
+/// Verifies streaming exports against temporary SQLite databases.
 class TestCsvExport final : public QObject {
     Q_OBJECT
 
+    /// Reads the exported bytes for exact CSV comparisons.
     static QByteArray contents(const QString &path)
     {
         QFile file(path);
@@ -23,6 +25,7 @@ class TestCsvExport final : public QObject {
     }
 
 private slots:
+    /// Checks raw row counts, escaping and selection capture across metric changes.
     void exportsRawSelectionAndAllMetrics()
     {
         QTemporaryDir dir;
@@ -77,6 +80,7 @@ private slots:
         QVERIFY(contents(output).contains("\"pressure\",3.25,\"bar\""));
     }
 
+    /// Checks journal filters and exports beyond the visible page.
     void exportsAllMatchingAlarmPages()
     {
         QTemporaryDir dir;
@@ -138,6 +142,7 @@ private slots:
         QVERIFY(!controller.prepareAlarms());
     }
 
+    /// Verifies that failed and cancelled writes leave the previous file intact.
     void failureAndCancellationPreserveDestination()
     {
         QTemporaryDir dir;

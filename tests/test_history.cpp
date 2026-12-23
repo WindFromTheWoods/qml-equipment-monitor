@@ -11,14 +11,19 @@
 
 using namespace equipment;
 
+/// Exercises filtered history queries, chart sampling and asynchronous delivery.
 class HistoryTest : public QObject {
     Q_OBJECT
 
+    /// Primary sample source.
     const QUuid a = QUuid::createUuid();
+    /// Second device for isolation checks.
     const QUuid b = QUuid::createUuid();
+    /// Fixed UTC reference for reproducible range boundaries.
     const QDateTime start = QDateTime::fromMSecsSinceEpoch(1700000000000, QTimeZone::UTC);
 
 private slots:
+    /// Checks that chart downsampling retains spikes and full-range statistics.
     void boundedChartPreservesSpikes()
     {
         SqliteDatabase db(QStringLiteral(":memory:"));
@@ -61,6 +66,7 @@ private slots:
         QCOMPARE(repo.history(filter).samples.size(), 10);
     }
 
+    /// Checks device, metric and time filters and grouped summaries.
     void filtersAndStatistics()
     {
         SqliteDatabase db(QStringLiteral(":memory:"));
@@ -122,6 +128,7 @@ private slots:
         QCOMPARE(SqliteTelemetryRepository(&db, start.addMSecs(1)).history({}).samples.size(), 2);
     }
 
+    /// Verifies stable cursor navigation during concurrent insertions.
     void pagesDuringWrites()
     {
         QTemporaryDir dir;
@@ -168,6 +175,7 @@ private slots:
         QCOMPARE(model.statistics().first().toMap()["count"].toInt(), 10002);
     }
 
+    /// Checks stale reply suppression and read-only open failures.
     void supersededRequestAndMissingDatabase()
     {
         QTemporaryDir dir;

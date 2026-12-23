@@ -12,6 +12,7 @@ public:
     /** @brief Uses the supplied database on its owning thread without taking ownership. */
     explicit SqliteAlarmRuleRepository(SqliteDatabase *database);
 
+    /// Loads the device's rules in metric key order.
     QList<AlarmRule> rulesForDevice(const QUuid &deviceId, QString *error = nullptr) const override;
 
     /** @brief Looks up the stored rule for the requested device and metric. */

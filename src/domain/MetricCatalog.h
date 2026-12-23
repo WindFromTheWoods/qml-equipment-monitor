@@ -5,13 +5,14 @@
 
 namespace equipment {
 
+/// Defines a metric shared by the wire protocol and both dashboards.
 struct MetricDefinition {
-    QString key;
-    QString label;
-    QString unit;
+    QString key; ///< Stable telemetry and alarm key.
+    QString label; ///< Operator-facing metric name.
+    QString unit; ///< Canonical measurement unit.
 };
 
-// Shared wire keys and canonical units for transport, live display and history.
+/// Shared wire keys and canonical units for transport, live display and history.
 inline const QList<MetricDefinition> &metricCatalog()
 {
     static const QList<MetricDefinition> metrics{

@@ -35,11 +35,13 @@ public:
         const QString &metricKey,
         QString *errorMessage = nullptr) const override;
 
-    // Open and release the reader on the calling worker thread.
+    /// Reads one journal page using a worker-local connection.
     static AlarmPage readPage(const QString &path, const AlarmFilter &filter);
 
-    // A single forward-only query keeps the same snapshot throughout the export.
+    /// A single forward-only query keeps the same snapshot throughout the export.
+    /// Receives one journal entry and returns false to stop iteration.
     using Visitor = std::function<bool(const AlarmEntry &)>;
+    /// Streams all matching events from one database snapshot, ignoring page cursors.
     static QString visitAll(const QString &path, AlarmFilter filter, const Visitor &visit);
 
 private:

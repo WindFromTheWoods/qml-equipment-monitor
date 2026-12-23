@@ -23,9 +23,13 @@ namespace equipment {
  */
 class TelemetryViewModel final : public QObject {
     Q_OBJECT
+    /// Metric definitions with per-channel rule and alarm state.
     Q_PROPERTY(QVariantList metrics READ metrics NOTIFY metricsChanged)
+    /// Index of the metric selected for this device.
     Q_PROPERTY(int metricIndex READ metricIndex WRITE setMetricIndex NOTIFY metricChanged)
+    /// Latest value of the selected metric.
     Q_PROPERTY(double currentValue READ currentValue NOTIFY telemetryChanged)
+    /// Rolling chart values for the selected metric.
     Q_PROPERTY(QVariantList series READ series NOTIFY telemetryChanged)
 
     /** @brief Stable device UUID used to associate history and configuration. */
@@ -94,14 +98,23 @@ public:
      */
     explicit TelemetryViewModel(MonitoringService *monitoringService, QObject *parent = nullptr);
 
+    /// Returns labels, units and alarm settings for all supported metrics.
     QVariantList metrics() const;
+    /// Returns the selected catalog position.
     int metricIndex() const { return m_index; }
+    /// Switches the live channel without restarting the transport.
     void setMetricIndex(int index);
+    /// Returns the selected reading or zero when no sample exists.
     double currentValue() const;
+    /// Returns chart values for the selected channel.
     QVariantList series() const;
+    /// Persists the enabled state of the selected rule.
     void setRuleEnabled(bool enabled);
+    /// Applies recovery margin, activation delay, severity and comparison to the selected rule.
     Q_INVOKABLE bool configureRule(double hysteresis, int delayMs, int severity, int comparison);
+    /// Summarizes all channels, prioritizing unacknowledged alarms.
     QString deviceAlarmState() const;
+    /// Reports unresolved alarms across the device.
     bool anyAlarmActive() const { return m_monitoringService->anyAlarmActive(); }
 
     /** @return The device UUID shared by its saved measurements and alarms. */
@@ -179,8 +192,11 @@ public:
     Q_INVOKABLE void dismissPersistenceError();
 
 signals:
+    /// Signals a change of live channel.
     void metricChanged();
+    /// Signals a change in the metric list or its alarm metadata.
     void metricsChanged();
+    /// Refreshes the device list temperature independently of the selected channel.
     void temperatureChanged();
     /** @brief Name, category, transport, description or enablement changed. */
     void configurationChanged();
@@ -213,6 +229,7 @@ private slots:
      */
     void onSampleAccepted(const equipment::TelemetrySample &sample);
 
+    /// Notifies bindings affected by a reading or history restoration.
     void notifyMetric(const QString &key);
 
     /**
@@ -225,9 +242,11 @@ private:
     /** @brief Updates the storage error displayed to the operator. */
     void setPersistenceErrorMessage(const QString &message);
 
+    /// Returns the stable key of the selected catalog entry.
     QString selectedKey() const;
+    /// Extracts numeric chart values for the given metric.
     QVariantList values(const QString &key) const;
-    int m_index{0};
+    int m_index{0}; ///< Selected position in the shared metric catalog.
     MonitoringService *m_monitoringService; ///< Non-owning application service pointer.
     QString m_persistenceErrorMessage; ///< Latest undismissed storage error.
 };
