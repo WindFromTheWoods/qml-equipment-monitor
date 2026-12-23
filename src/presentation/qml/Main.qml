@@ -7,6 +7,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Templates as T
 import QtQuick.Layouts
 
 ApplicationWindow {
@@ -23,6 +24,75 @@ ApplicationWindow {
 
     required property var deviceModel
     required property var deviceManager
+    required property var historyViewModel
+    required property var alarmHistory
+    required property var csv
+    Popup {
+        id: exportStatus
+        parent: T.Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(490, parent.width - 40)
+        height: exportBody.implicitHeight + 40
+        padding: 20
+        modal: true
+        closePolicy: root.csv.busy ? Popup.NoAutoClose : Popup.CloseOnEscape
+        property string result: ""
+        property string detail: ""
+        background: Rectangle {
+            color: Theme.panelColor
+            border.color: Theme.inputBorder
+            radius: Theme.panelRadius
+        }
+        Connections {
+            target: root.csv
+            function onBusyChanged() {
+                if (root.csv.busy)
+                    exportStatus.open()
+            }
+            function onFinished(count, path, error) {
+                exportStatus.result = error ? "CSV export stopped" : "Exported " + count + (count === 1 ? " row" : " rows")
+                exportStatus.detail = error || path
+                exportStatus.open()
+            }
+        }
+        ColumnLayout {
+            id: exportBody
+            width: exportStatus.availableWidth
+            spacing: 14
+            Text {
+                text: root.csv.busy ? "Exporting CSV\u2026" : exportStatus.result
+                font.pixelSize: 18
+                font.weight: Font.DemiBold
+                color: Theme.primaryText
+            }
+            Text {
+                visible: !root.csv.busy
+                Layout.fillWidth: true
+                text: exportStatus.detail
+                textFormat: Text.PlainText
+                wrapMode: Text.WrapAnywhere
+                color: Theme.secondaryText
+            }
+            AppButton {
+                objectName: "csvResultButton"
+                Layout.alignment: Qt.AlignRight
+                text: root.csv.busy ? "Cancel" : "Close"
+                onClicked: root.csv.busy ? root.csv.cancel() : exportStatus.close()
+            }
+        }
+    }
+    AlarmHistory {
+        id: journal
+        csv: root.csv
+        history: root.alarmHistory
+        devices: root.deviceModel
+    }
+    AlarmSettings {
+        id: settings
+        device: root.viewModel
+        metric: root.metric
+    }
+    property bool showingHistory: false
 
     DeviceManagement {
         id: management
@@ -37,6 +107,7 @@ ApplicationWindow {
     }
 
     readonly property var viewModel: deviceModel.currentDevice
+    readonly property var metric: viewModel?.metrics[viewModel.metricIndex] ?? ({key: "", label: "", unit: ""})
     readonly property color captionColor: Theme.header
     readonly property color captionTextColor: Theme.primaryText
 
@@ -62,11 +133,29 @@ ApplicationWindow {
 
             Text {
                 Layout.fillWidth: true
-                text: "EQUIPMENT MONITOR"
+                Layout.minimumWidth: 0
+                elide: Text.ElideRight
+                text: root.width < 1020 ? "MONITOR" : "EQUIPMENT MONITOR"
                 color: Theme.primaryText
                 font.pixelSize: 16
                 font.weight: Font.DemiBold
                 font.letterSpacing: 1.1
+            }
+
+            AppButton {
+                objectName: "historyToggle"
+                Layout.preferredHeight: 34
+                tone: root.showingHistory ? AppButton.Primary : AppButton.Outline
+                text: root.showingHistory ? "Live dashboard" : "History"
+                onClicked: root.showingHistory = !root.showingHistory
+            }
+
+            AppButton {
+                objectName: "alarmHistoryButton"
+                Layout.preferredHeight: 34
+                tone: AppButton.Outline
+                text: "Alarms"
+                onClicked: journal.open()
             }
 
             AppButton {
@@ -170,7 +259,17 @@ ApplicationWindow {
             Layout.minimumWidth: 0
             active: root.viewModel !== null
             visible: active
-            sourceComponent: Dashboard {}
+            sourceComponent: root.showingHistory ? historyPage : livePage
+        }
+    }
+
+    Component { id: livePage; Dashboard {} }
+    Component {
+        id: historyPage
+        HistoryDashboard {
+            device: root.viewModel
+            csv: root.csv
+            history: root.historyViewModel
         }
     }
 
@@ -208,17 +307,46 @@ ApplicationWindow {
 
             RowLayout {
                 Layout.fillWidth: true
+                spacing: 5
+                Repeater {
+                    model: root.viewModel?.metrics.length ?? 0
+                    delegate: AppButton {
+                        required property int index
+                        readonly property var definition: root.viewModel.metrics[index]
+                        objectName: "live_" + definition.key
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 34
+                        horizontalPadding: 6
+                        font.pixelSize: 13
+                        text: definition.label
+                        tone: root.viewModel.metricIndex === index ? AppButton.Primary : AppButton.Quiet
+                        onClicked: root.viewModel.metricIndex = index
+                        Rectangle {
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            width: 9
+                            height: 9
+                            radius: 5
+                            color: Theme.danger
+                            visible: parent.definition.active
+                        }
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
                 spacing: 12
 
                 StatusCard {
                     objectName: "temperatureCard"
                     Layout.fillWidth: true
-                    label: "Temperature"
+                    label: root.metric.label
                     value: root.viewModel.sampleCount > 0
-                           ? root.viewModel.currentTemperature.toFixed(1) + " \u00b0C"
+                           ? root.viewModel.currentValue.toFixed(root.metric.key === "rpm" ? 0 : root.metric.key === "temperature" ? 1 : 2) + " " + root.metric.unit
                            : "\u2014"
                     caption: root.viewModel.ruleEnabled
-                             ? "Threshold: " + root.viewModel.alarmThreshold + " \u00b0C"
+                             ? "Threshold: " + root.viewModel.alarmThreshold + " " + root.metric.unit
                              : "Alarm rule disabled"
                     accent: root.unrecordedExcess ? Theme.warning
                             : root.viewModel.alarmActive ? Theme.danger : Theme.cyan
@@ -245,9 +373,10 @@ ApplicationWindow {
                 objectName: "temperatureChart"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.minimumHeight: 200
+                Layout.minimumHeight: 144
                 ruleEnabled: root.viewModel.ruleEnabled
-                series: root.viewModel.temperatureSeries
+                series: root.viewModel.series
+                metric: root.metric
                 threshold: root.viewModel.alarmThreshold
             }
 
@@ -279,6 +408,9 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     monitoringActive: root.viewModel.monitoringActive
                     threshold: root.viewModel.alarmThreshold
+                    metric: root.metric
+                    onSettingsRequested: settings.open()
+                    onRuleToggled: enabled => root.viewModel.ruleEnabled = enabled
                     onThresholdEdited: (value) => root.viewModel.alarmThreshold = value
                     onStartRequested: root.viewModel.startMonitoring()
                     onStopRequested: root.viewModel.stopMonitoring()

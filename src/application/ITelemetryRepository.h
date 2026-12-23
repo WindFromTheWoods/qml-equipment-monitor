@@ -6,6 +6,7 @@
 #pragma once
 
 #include "domain/TelemetrySample.h"
+#include "domain/TelemetryStatistics.h"
 
 #include <QList>
 #include <QString>
@@ -22,6 +23,9 @@ class ITelemetryRepository {
 public:
     /** @brief Destroys the telemetry repository interface. */
     virtual ~ITelemetryRepository() = default;
+
+    /** Read newest first with a cursor, or one chronological, downsampled chart window. */
+    [[nodiscard]] virtual TelemetryPage history(const TelemetryFilter &filter) const = 0;
 
     /**
      * @brief Persists one normalized telemetry sample.

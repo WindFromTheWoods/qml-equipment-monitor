@@ -23,6 +23,14 @@ namespace equipment {
  */
 class TelemetryViewModel final : public QObject {
     Q_OBJECT
+    /// Metric definitions with per-channel rule and alarm state.
+    Q_PROPERTY(QVariantList metrics READ metrics NOTIFY metricsChanged)
+    /// Index of the metric selected for this device.
+    Q_PROPERTY(int metricIndex READ metricIndex WRITE setMetricIndex NOTIFY metricChanged)
+    /// Latest value of the selected metric.
+    Q_PROPERTY(double currentValue READ currentValue NOTIFY telemetryChanged)
+    /// Rolling chart values for the selected metric.
+    Q_PROPERTY(QVariantList series READ series NOTIFY telemetryChanged)
 
     /** @brief Stable device UUID used to associate history and configuration. */
     Q_PROPERTY(QUuid deviceId READ deviceId CONSTANT)
@@ -41,12 +49,12 @@ class TelemetryViewModel final : public QObject {
     Q_PROPERTY(QDateTime lastSeen READ lastSeen NOTIFY lastSeenChanged)
 
     /** @brief Latest temperature value in degrees Celsius. */
-    Q_PROPERTY(double currentTemperature READ currentTemperature NOTIFY telemetryChanged)
+    Q_PROPERTY(double currentTemperature READ currentTemperature NOTIFY temperatureChanged)
 
     /** @brief Bounded sequence of values rendered by the live chart. */
-    Q_PROPERTY(QVariantList temperatureSeries READ temperatureSeries NOTIFY telemetryChanged)
+    Q_PROPERTY(QVariantList temperatureSeries READ temperatureSeries NOTIFY temperatureChanged)
 
-    /** @brief Total number of persisted and live temperature samples. */
+    /** @brief Total number of persisted and live selected metric samples. */
     Q_PROPERTY(qint64 sampleCount READ sampleCount NOTIFY telemetryChanged)
 
     /** @brief Local time of the latest sample formatted for display. */
@@ -62,11 +70,11 @@ class TelemetryViewModel final : public QObject {
     /** @brief Human-readable transport connection state. */
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusChanged)
 
-    /** @brief Configurable high-temperature alarm threshold. */
+    /** @brief Configurable selected alarm threshold. */
     Q_PROPERTY(double alarmThreshold READ alarmThreshold WRITE setAlarmThreshold NOTIFY thresholdChanged)
 
-    /** @brief Indicates whether the temperature rule is enabled. */
-    Q_PROPERTY(bool ruleEnabled READ ruleEnabled NOTIFY thresholdChanged)
+    /** @brief Indicates whether the selected rule is enabled. */
+    Q_PROPERTY(bool ruleEnabled READ ruleEnabled WRITE setRuleEnabled NOTIFY thresholdChanged)
     /** @brief Indicates whether the latest sample matches the configured rule. */
     Q_PROPERTY(bool alarmConditionMet READ alarmConditionMet NOTIFY alarmConditionChanged)
 
@@ -90,6 +98,25 @@ public:
      */
     explicit TelemetryViewModel(MonitoringService *monitoringService, QObject *parent = nullptr);
 
+    /// Returns labels, units and alarm settings for all supported metrics.
+    QVariantList metrics() const;
+    /// Returns the selected catalog position.
+    int metricIndex() const { return m_index; }
+    /// Switches the live channel without restarting the transport.
+    void setMetricIndex(int index);
+    /// Returns the selected reading or zero when no sample exists.
+    double currentValue() const;
+    /// Returns chart values for the selected channel.
+    QVariantList series() const;
+    /// Persists the enabled state of the selected rule.
+    void setRuleEnabled(bool enabled);
+    /// Applies recovery margin, activation delay, severity and comparison to the selected rule.
+    Q_INVOKABLE bool configureRule(double hysteresis, int delayMs, int severity, int comparison);
+    /// Summarizes all channels, prioritizing unacknowledged alarms.
+    QString deviceAlarmState() const;
+    /// Reports unresolved alarms across the device.
+    bool anyAlarmActive() const { return m_monitoringService->anyAlarmActive(); }
+
     /** @return The device UUID shared by its saved measurements and alarms. */
     [[nodiscard]] QUuid deviceId() const;
     /** @return The configured display name. */
@@ -111,7 +138,7 @@ public:
     /** @return A copy of the bounded temperature series displayed by QML. */
     [[nodiscard]] QVariantList temperatureSeries() const;
 
-    /** @return The total number of persisted and live temperature samples. */
+    /** @return The total number of persisted and live selected metric samples. */
     [[nodiscard]] qint64 sampleCount() const noexcept;
 
     /** @return The local time of the latest sample formatted for display. */
@@ -127,12 +154,12 @@ public:
     /** @return A human-readable representation of the transport state. */
     [[nodiscard]] QString statusText() const;
 
-    /** @return The configured high-temperature alarm threshold. */
+    /** @return The configured selected alarm threshold. */
     [[nodiscard]] double alarmThreshold() const noexcept;
 
-    /** @return `true` when an unresolved temperature alarm exists. */
+    /** @return `true` when an unresolved alarm on the selected metric exists. */
     [[nodiscard]] bool alarmActive() const noexcept;
-    /** @return Whether the temperature rule can trigger alarms. */
+    /** @return Whether the selected rule can trigger alarms. */
     [[nodiscard]] bool ruleEnabled() const;
     /** @return Whether the latest sample matches the rule, independent of alarm persistence. */
     [[nodiscard]] bool alarmConditionMet() const;
@@ -147,9 +174,8 @@ public:
     [[nodiscard]] QString persistenceErrorMessage() const;
 
     /**
-     * @brief Updates the high-temperature alarm threshold.
-     * @param threshold Requested threshold in degrees Celsius; values are
-     * clamped to the supported range of 40-120 degrees.
+     * @brief Updates the selected alarm threshold.
+     * @param threshold Threshold in the selected metric unit.
      */
     void setAlarmThreshold(double threshold);
 
@@ -166,6 +192,12 @@ public:
     Q_INVOKABLE void dismissPersistenceError();
 
 signals:
+    /// Signals a change of live channel.
+    void metricChanged();
+    /// Signals a change in the metric list or its alarm metadata.
+    void metricsChanged();
+    /// Refreshes the device list temperature independently of the selected channel.
+    void temperatureChanged();
     /** @brief Name, category, transport, description or enablement changed. */
     void configurationChanged();
     /** @brief Notifies QML of a new live telemetry reception time. */
@@ -197,14 +229,8 @@ private slots:
      */
     void onSampleAccepted(const equipment::TelemetrySample &sample);
 
-    /**
-     * @brief Replaces the chart state with restored persistent history.
-     * @param samples Recent temperature samples in chronological order.
-     * @param totalSampleCount Total number of persisted temperature samples.
-     */
-    void onHistoryRestored(
-        const QList<equipment::TelemetrySample> &samples,
-        qint64 totalSampleCount);
+    /// Notifies bindings affected by a reading or history restoration.
+    void notifyMetric(const QString &key);
 
     /**
      * @brief Applies a transport state update to the presentation model.
@@ -216,15 +242,13 @@ private:
     /** @brief Updates the storage error displayed to the operator. */
     void setPersistenceErrorMessage(const QString &message);
 
-    /** @brief Maximum number of values retained for the live chart. */
-    static constexpr qsizetype maximumVisibleSamples = 120;
-
+    /// Returns the stable key of the selected catalog entry.
+    QString selectedKey() const;
+    /// Extracts numeric chart values for the given metric.
+    QVariantList values(const QString &key) const;
+    int m_index{0}; ///< Selected position in the shared metric catalog.
     MonitoringService *m_monitoringService; ///< Non-owning application service pointer.
     QString m_persistenceErrorMessage; ///< Latest undismissed storage error.
-    QVariantList m_temperatureSeries; ///< Bounded values used by the chart.
-    double m_currentTemperature{0.0}; ///< Latest temperature in degrees Celsius.
-    qint64 m_sampleCount{0}; ///< Total number of persisted and live samples.
-    QString m_lastUpdate{QStringLiteral("\u2014")}; ///< Formatted latest sample time.
 };
 
 } // namespace equipment

@@ -14,8 +14,8 @@ Version 1.3.0 monitors simulated devices and external MQTT publishers side by si
 
 ## Features
 
-- **Live monitoring:** temperature samples every 500 ms, a rolling chart of the latest 120 measurements and connection status.
-- **Alarm management:** configurable temperature threshold, alarm creation, operator acknowledgement and automatic resolution.
+- **Live monitoring:** seven simulated metrics every 500 ms, a separate rolling chart of the latest 120 readings per metric and device connection status.
+- **Alarm management:** configurable thresholds per metric, alarm creation, operator acknowledgement and automatic resolution.
 - **Asynchronous persistence:** a dedicated Qt worker thread, bounded telemetry and alarm queues, batched SQLite transactions and periodic flushing.
 - **Persistent storage:** SQLite with WAL, versioned schema migrations and restoration of recent telemetry and unresolved alarms on startup.
 - **Retention policy:** configurable history retention and background cleanup.
@@ -23,11 +23,38 @@ Version 1.3.0 monitors simulated devices and external MQTT publishers side by si
 
 ## Alarm workflow
 
-The operator can change the temperature threshold, acknowledge an active alarm and start or stop monitoring. Alarm state is published to the dashboard after a successful database write. If a temperature exceeds the threshold but no alarm has been recorded, the interface indicates that condition separately.
+The operator can select a metric, configure its threshold, enable or disable its rule, acknowledge an active alarm and start or stop monitoring. Alarm state is published to the dashboard after a successful database write. If a measurement matches its rule but no alarm has been recorded, the interface indicates that condition separately.
 
 ![Dashboard with an active high-temperature alarm](docs/screenshots/active-alarm.png)
 
 ![Dashboard after operator acknowledgement](docs/screenshots/acknowledged-alarm.png)
+
+### Alarm journal and rule settings
+
+Open **Alarms** for a paged journal of all devices, including retained alarms
+from removed devices identified by UUID. Filter by device, severity, status
+and local time raised. Dates use `yyyy-MM-dd` or `yyyy-MM-dd HH:mm`. The
+start is inclusive and the end exclusive. Empty bounds are unrestricted.
+The newest page refreshes every five seconds when scrolled to the top.
+Each query reads up to 50 events plus a lookahead on a worker-owned
+read-only connection.
+
+**Rule settings** edits comparison, severity, hysteresis in the metric unit
+and activation delay in seconds. With an **Above** threshold of 80, hysteresis
+of 5 and a two-second delay, the first reading above 80 starts a pending
+period. Another reading above 80 at least two seconds later raises the alarm
+if every intervening reading was also above 80. The alarm stays open at 75
+and resolves below 75. Low thresholds reverse the recovery direction. A
+disconnect, rule edit or non-matching measurement resets the pending period.
+Delays use sample timestamps and require new data. No timer raises an alarm
+from a single sample. Zero delay and zero hysteresis preserve the original
+threshold behavior.
+
+Migration 5 adds UTC acknowledgement and resolution timestamps and saves
+the two new rule parameters. Duration runs from activation until resolution,
+including time spent acknowledged. Legacy events without recorded transition
+times show a dash for unknown values. Existing rules receive zero delay and
+zero hysteresis.
 
 ## Architecture
 
@@ -102,13 +129,13 @@ Use only trusted test networks and credentials.
 
 Migration 3 creates `devices` and `alarm_rules` in one transaction. It inserts the three original simulators with their existing UUIDs and a critical temperature rule above 80 °C. Subsequent launches respect changes to the catalog, including an empty catalog.
 
-`IDeviceRepository` and `IAlarmRuleRepository` provide access through `SqliteDeviceRepository` and `SqliteAlarmRuleRepository`. Each device can have one rule per metric. The dashboard uses the temperature rule. Missing or disabled rules do not trigger alarms. A threshold edit takes effect after SQLite accepts it. Removing a device deletes its rules and retains historical measurements and alarm records.
+`IDeviceRepository` and `IAlarmRuleRepository` provide access through `SqliteDeviceRepository` and `SqliteAlarmRuleRepository`. Each device can have one rule per metric. The live and history dashboards use the rule for the selected metric. Missing or disabled rules do not trigger alarms. A threshold edit takes effect after SQLite accepts it. Removing a device deletes its rules and retains historical measurements and alarm records.
 
 `TransportFactory::create` selects a stopped adapter from `DeviceConfig`. Each session owns its transport and lends it to `MonitoringService`. Disabled devices with supported transports remain visible and can load history. Start and Stop affect the current session without changing the saved enabled flag.
 
 On normal exit, `QSettings` saves the window size, maximized state, light or dark theme and selected device UUID. If the selected device is unavailable on startup, the dashboard selects the first available device.
 
-`DeviceState` holds the connection status and `lastSeen`, the UTC time when the service received the latest live sample of any metric. It starts unset each session and survives a stop. The dashboard's “Last update” shows the temperature sample's own timestamp, which can come from restored history.
+`DeviceState` holds the connection status and `lastSeen`, the UTC time when the service received the latest live sample of any metric. It starts unset each session and survives a stop. The dashboard's “Last update” shows the selected metric's own timestamp, which can come from restored history.
 
 ### MQTT v1 telemetry
 
@@ -211,9 +238,35 @@ their counter across restarts. Duplicate and out-of-order frames are dropped.
 
 The client ignores unknown metrics, unexpected topics and payloads over 64 KiB.
 Each frame needs at least one recognized finite number. A malformed known metric
-rejects the entire frame without consuming its sequence. Temperature is in °C
-(minimum −273.15), humidity in % (0–100), and voltage in V. All three are
-stored. Only temperature feeds the chart and alarm rule.
+rejects the entire frame without consuming its sequence. Publishers can send
+any subset of the following keys in a frame.
+
+- `temperature` in °C (minimum -273.15)
+- `humidity` in % (0-100)
+- `voltage` in V
+- `current` in A
+- `rpm` in revolutions per minute
+- `pressure` in bar
+- `vibration` in mm/s
+
+### Multi-metric monitoring
+
+Each device tracks its latest reading, count, bounded live history, rule and
+unresolved alarm independently for each metric. A missing metric in an MQTT
+frame leaves its last reading unchanged. The built-in simulator generates all
+seven metrics. The external Python publisher sends the first three.
+
+Select a metric above the live chart to edit its threshold. You can set a
+threshold while the rule is off, then switch it on to evaluate the last
+reading. New rules default to a strict greater-than comparison. Existing
+comparison operators and severity levels survive edits. Missing rules start
+disabled. A dot marks each metric with an unresolved alarm. Acknowledgement
+only applies to the selected metric. The device list reports an active alarm
+until all outstanding alarms are acknowledged or resolved.
+
+At startup the fleet loads all saved rules per device and restores recent
+readings and unresolved alarms by device UUID and metric key. Changing the
+selected metric does not restart the transport or reset other channels.
 
 ### Asynchronous persistence
 
@@ -223,6 +276,63 @@ stored. Only temperature feeds the chart and alarm rule.
 - Failed telemetry batches are requeued subject to capacity limits. Queue overflow and persistence failures are reported to the operator.
 - Alarm operations are processed in order against committed repository state; stale acknowledgement requests are ignored.
 - Configuration reads and edits, startup history reads and the controlled shutdown flush remain synchronous.
+
+### History dashboard
+
+Open **History** in the header and choose a device in the sidebar. Select
+one of the seven metrics and a rolling 1h, 24h, 7d or 30d window.
+The chart uses local time and shows the currently enabled threshold for the selected metric. Historical rule changes
+are not reconstructed.
+
+Scroll over the plot to zoom around the pointer, drag horizontally to pan,
+or use the zoom buttons. **Fit data** focuses on the first and last visible
+measurements. **Reset** returns to the latest selected preset. **Refresh**
+updates a preset to now or rereads a custom window in place.
+
+For each visible window the worker streams matching SQLite rows in chronological
+order. It calculates the statistics over all matching readings and keeps the
+first, lowest, highest and last reading in each of 300 time buckets, removing
+duplicates. QML receives at most 1,200 points. Hover shows a retained reading.
+Zooming requests fresh detail from storage. Live monitoring continues in the
+background.
+
+### CSV export
+
+In **History**, select a device and zoom or pan to the period you need.
+Choose **Export CSV** and either the selected metric or **All metrics**.
+The file contains every retained reading in the visible time window, ordered
+by timestamp and row ID. Chart downsampling does not affect the export.
+
+In **Alarms**, set the device, severity, status and time raised. Apply any
+date edits with **Search**, then choose **Export CSV**. The export includes
+all matching pages, newest first. Duration is in milliseconds. Open events
+use the export time as their end. Unknown dates and durations are empty.
+
+Both exports use UTF-8, comma separators, CRLF records, decimal points and
+UTC ISO 8601 timestamps with milliseconds. The start is inclusive and the end
+exclusive. A leading apostrophe protects formula-like text fields. Empty
+selections produce a header only. Each export reads committed data on a
+worker thread and replaces the destination only after a successful write.
+
+### Telemetry history API
+
+The root window exposes `historyViewModel` for QML consumers. Call
+`load(deviceId, metricKey, from, until, limit)` to start a new selection.
+The default page size is 200 measurements (valid range 1–5000).
+The underlying `TelemetryFilter` accepts a null UUID for all devices, an empty
+metric key for all metrics and invalid dates for open bounds. Times are compared
+in UTC, including `from` and excluding `until`.
+
+Observe `loading` and `errorMessage`. The `samples` list contains the current page,
+newest first. The `statistics` list contains count, minimum, maximum and average
+over the entire selection, grouped by device, metric and unit. Use `nextPage()`
+and `previousPage()` with `hasNext`, `hasPrevious` and the one-based `pageNumber`.
+
+Each request opens a read-only SQLite connection on a worker thread. A new
+selection supersedes pending results. Pages use timestamp and row ID as a
+cursor and exclude later inserts until the next `load()`. No transaction stays
+open between pages, so retention can remove expired rows during navigation.
+Reload to refresh the statistics after cleanup.
 
 ### Storage and retention
 
@@ -307,8 +417,9 @@ The project runs eight CTest suites by default and nine in MQTT builds.
 - `DeviceManagement` registers and deletes active devices, reopens SQLite with fresh sessions and verifies configuration and history recovery.
 - `DeviceFleet`: registration, session teardown, signal disconnection, independent telemetry, alarms and recovery from a reopened database.
 - `Dashboard`: the QML sidebar, charts and controls with three live simulators running offscreen. Thresholds of 40, 45 and 120 °C give predictable active, acknowledged and normal states after acknowledging the second device.
+- `CsvExport`: raw readings, alarm pages, filters, escaping, cancellation and write failures.
 - `AlarmEngine`: rule evaluation, metric filtering and threshold behavior.
-- `SqlitePersistence`: migrations from schema versions 1, 2 and 3, preservation of measurements and alarms across UUIDs, configuration, restart restoration and write failure handling.
+- `SqlitePersistence`: migrations from schema versions 1 through 4, preservation of measurements and alarms across UUIDs, configuration, restart restoration and write failure handling.
 - `AsyncTelemetryWriter`: bounded queues, timer-based flushing, batch persistence of 5,000 samples, retention and cleanup retry behavior.
 
 The [CI workflow](https://github.com/WindFromTheWoods/qml-equipment-monitor/actions/workflows/ci.yml) builds and tests the project on Linux/GCC, Windows/MSVC 2022 and Windows/MinGW 13.1. It also runs QML linting, generates API documentation on Linux and packages Windows runtime artifacts on successful builds.

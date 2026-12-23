@@ -5,6 +5,7 @@
 
 #include "app/DeviceFleet.h"
 #include "app/DeviceManager.h"
+#include "app/ExportController.h"
 #include "infrastructure/AsyncTelemetryWriter.h"
 #include "infrastructure/SqliteAlarmRepository.h"
 #include "infrastructure/SqliteAlarmRuleRepository.h"
@@ -12,6 +13,8 @@
 #include "infrastructure/SqliteDeviceRepository.h"
 #include "infrastructure/SqliteTelemetryRepository.h"
 #include "presentation/DeviceListModel.h"
+#include "presentation/HistoryViewModel.h"
+#include "presentation/AlarmHistoryViewModel.h"
 #include "presentation/platform/WindowStyle.h"
 
 #include <QCommandLineParser>
@@ -120,7 +123,20 @@ int main(int argc, char *argv[])
         }
     }
 
+    equipment::HistoryService historyService([databasePath, retentionDays](
+                                                const equipment::TelemetryFilter &filter) {
+        return equipment::SqliteTelemetryRepository::readPage(
+            databasePath, filter, QDateTime::currentDateTimeUtc().addDays(-retentionDays));
+    });
+    equipment::HistoryViewModel historyViewModel(historyService);
+    equipment::AlarmHistoryViewModel alarmHistory([databasePath](const equipment::AlarmFilter &filter) {
+        return equipment::SqliteAlarmRepository::readPage(databasePath, filter);
+    });
+    equipment::ExportController csv(databasePath, retentionDays, historyViewModel, alarmHistory);
     QVariantMap initialProperties{
+        {QStringLiteral("csv"), QVariant::fromValue(&csv)},
+        {QStringLiteral("alarmHistory"), QVariant::fromValue(&alarmHistory)},
+        {QStringLiteral("historyViewModel"), QVariant::fromValue(&historyViewModel)},
         {QStringLiteral("deviceManager"), QVariant::fromValue(&deviceManager)},
         {QStringLiteral("deviceModel"), QVariant::fromValue(&deviceModel)},
         {QStringLiteral("lightTheme"), preferences.value(themeKey, false).toBool()},

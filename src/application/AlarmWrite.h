@@ -21,6 +21,8 @@ struct AlarmWrite {
     std::optional<Alarm> evaluation; ///< Alarm raised by the rule, if any.
     QUuid acknowledgeId; ///< Null for measurements.
 
+    QDateTime occurredAt{}; ///< Sample or operator time, independent of queue latency.
+
     /**
      * @brief Loads the preceding committed transition and saves its successor.
      * @param repository Writer-local alarm repository.

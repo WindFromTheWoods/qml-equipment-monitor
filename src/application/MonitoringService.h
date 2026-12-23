@@ -14,6 +14,7 @@
 #include "domain/Device.h"
 
 #include <QObject>
+#include <QMap>
 
 #include <optional>
 
@@ -60,16 +61,29 @@ public:
     /** @return The current transport connection state. */
     [[nodiscard]] DeviceStatus status() const noexcept;
 
-    /** @return The alarm rule currently evaluated by the service. */
-    [[nodiscard]] AlarmRule alarmRule() const;
-    /** @brief Reports whether the latest applicable sample matches the enabled rule. */
-    [[nodiscard]] bool alarmConditionMet() const;
+    /// Initializes independent channels from the saved rules for one device.
+    MonitoringService(IDeviceTransport *transport, ITelemetryWriter *writer,
+                      ITelemetryRepository *history, IAlarmRepository *alarms,
+                      DeviceConfig config, const QList<AlarmRule> &rules,
+                      IAlarmRuleRepository *store = nullptr, QObject *parent = nullptr);
 
-    /** @return The latest accepted sample, if telemetry has been received. */
-    [[nodiscard]] const std::optional<TelemetrySample> &lastSample() const noexcept;
-
-    /** @return The current unresolved alarm, if one exists. */
-    [[nodiscard]] const std::optional<Alarm> &currentAlarm() const noexcept;
+    /// Empty key selects the initial metric for single-rule clients.
+    /// Returns the selected rule or a disabled rule for an unknown key.
+    [[nodiscard]] AlarmRule alarmRule(const QString &key = {}) const;
+    /// Checks the latest reading and the required activation delay.
+    [[nodiscard]] bool alarmConditionMet(const QString &key = {}) const;
+    /// Returns the most recently accepted or restored measurement.
+    [[nodiscard]] const std::optional<TelemetrySample> &lastSample(const QString &key = {}) const;
+    /// Returns the unresolved alarm, including an acknowledged alarm.
+    [[nodiscard]] const std::optional<Alarm> &currentAlarm(const QString &key = {}) const;
+    /// Returns the bounded live history in acquisition order.
+    [[nodiscard]] QList<TelemetrySample> recentSamples(const QString &key) const;
+    /// Counts stored and subsequently accepted readings for the metric.
+    [[nodiscard]] qint64 sampleCount(const QString &key) const;
+    /// Reports whether any channel has an unresolved alarm.
+    [[nodiscard]] bool anyAlarmActive() const;
+    /// Lists registered channel keys, including channels without readings.
+    [[nodiscard]] QStringList metricKeys() const { return m_channels.keys(); }
 
     /**
      * @brief Restores recent telemetry and unresolved alarm state.
@@ -94,7 +108,7 @@ public:
     bool setAlarmRule(const AlarmRule &alarmRule);
 
     /** @brief Acknowledges the current active alarm and persists the change. */
-    void acknowledgeAlarm();
+    void acknowledgeAlarm(const QString &key = {});
 
 signals:
     /** @brief Persistent device properties changed. */
@@ -128,6 +142,8 @@ signals:
 
     /** @brief Reports that the alarm rule changed. */
     void alarmRuleChanged();
+    /// Identifies a metric whose history has finished loading.
+    void metricHistoryRestored(const QString &key);
 
     /** @brief Reports that the current alarm lifecycle state changed. */
     void alarmChanged();
@@ -157,8 +173,11 @@ private:
     /**
      * @brief Updates the current alarm lifecycle for a sample.
      * @param sample Latest accepted telemetry sample.
+     * @param ruleEdited True for re-evaluation after a settings change.
      */
-    void evaluateAlarm(const TelemetrySample &sample);
+    void evaluateAlarm(const TelemetrySample &sample, bool ruleEdited = false);
+    /// Clears pending activation intervals on loss of monitoring continuity.
+    void resetPending();
 
     /**
      * @brief Publishes the alarm change only after a successful save.
@@ -174,9 +193,20 @@ private:
     /** @brief Device identity, settings and transient state for this session. */
     Device m_device;
     AlarmEngine m_alarmEngine; ///< Stateless threshold evaluation service.
-    AlarmRule m_alarmRule; ///< Rule evaluated for incoming telemetry.
-    std::optional<TelemetrySample> m_lastSample; ///< Latest accepted sample.
-    std::optional<Alarm> m_currentAlarm; ///< Current unresolved alarm.
+    /// Holds live measurements and alarm state for one metric.
+    struct Channel {
+        AlarmRule rule; ///< Comparison and timing policy for this channel.
+        QDateTime violationSince; ///< Timestamp of the first consecutive violation, invalid when idle.
+        std::optional<TelemetrySample> latest; ///< Latest available sample for rule evaluation.
+        QList<TelemetrySample> samples; ///< Rolling chart buffer, oldest first.
+        qint64 count{0}; ///< Total readings including those outside the rolling buffer.
+        std::optional<Alarm> alarm; ///< Last committed unresolved alarm.
+    };
+    /// Finds the given metric or the primary channel for an empty key.
+    const Channel *channel(const QString &key) const;
+    QMap<QString, Channel> m_channels; ///< Per-device state indexed by metric key.
+    QString m_primary; ///< Fallback metric for single-rule callers.
+    qsizetype m_capacity{120}; ///< Maximum samples retained per channel.
 };
 
 } // namespace equipment

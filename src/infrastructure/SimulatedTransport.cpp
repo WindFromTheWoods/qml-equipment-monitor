@@ -6,6 +6,7 @@
 #include "infrastructure/SimulatedTransport.h"
 
 #include "domain/TelemetrySample.h"
+#include "domain/MetricCatalog.h"
 
 #include <QDateTime>
 #include <QRandomGenerator>
@@ -55,13 +56,22 @@ void SimulatedTransport::produceSample()
     const double noise = (QRandomGenerator::global()->generateDouble() * 2.0) - 1.0;
     const double temperature = 72.0 + (13.0 * wave) + noise;
 
-    emit telemetryReceived(TelemetrySample{
-        .deviceId = m_deviceId,
-        .metricKey = QStringLiteral("temperature"),
-        .value = temperature,
-        .unit = QStringLiteral("°C"),
-        .timestamp = QDateTime::currentDateTimeUtc(),
-    });
+    const auto time = QDateTime::currentDateTimeUtc();
+    const auto publish = [&](const QString &key, double value) {
+        for (const auto &metric : metricCatalog()) {
+            if (metric.key == key) {
+                emit telemetryReceived(TelemetrySample{m_deviceId, key, value, metric.unit, time});
+                return;
+            }
+        }
+    };
+    publish("temperature", temperature);
+    publish("humidity", 48 + 9 * wave + noise);
+    publish("voltage", 230 + 2 * noise);
+    publish("current", 5 + wave + 0.1 * noise);
+    publish("rpm", std::round(1450 + 80 * wave + 5 * noise));
+    publish("pressure", 6 + 0.5 * wave);
+    publish("vibration", 2 + 0.2 * wave + 0.1 * noise);
 
     ++m_sampleIndex;
 }

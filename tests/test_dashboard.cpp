@@ -1,5 +1,6 @@
 #include "app/DeviceFleet.h"
 #include "app/DeviceManager.h"
+#include "app/ExportController.h"
 #include "infrastructure/AsyncTelemetryWriter.h"
 #include "infrastructure/SqliteAlarmRepository.h"
 #include "infrastructure/SqliteAlarmRuleRepository.h"
@@ -7,6 +8,8 @@
 #include "infrastructure/SqliteDeviceRepository.h"
 #include "infrastructure/SqliteTelemetryRepository.h"
 #include "presentation/DeviceListModel.h"
+#include "presentation/HistoryViewModel.h"
+#include "presentation/AlarmHistoryViewModel.h"
 
 #include <QQmlApplicationEngine>
 #include <QQuickItem>
@@ -72,8 +75,19 @@ void TestDashboard::switchesLiveDevicesAndRoutesCommands()
         devices[i]->setAlarmThreshold(thresholds[i]);
     }
     DeviceManager manager(fleet, model);
+    HistoryService historyService([path](const TelemetryFilter &filter) {
+        return SqliteTelemetryRepository::readPage(path, filter);
+    });
+    HistoryViewModel history(historyService);
+    AlarmHistoryViewModel alarmHistory([path](const AlarmFilter &filter) {
+        return SqliteAlarmRepository::readPage(path, filter);
+    });
+    ExportController csv(path, 30, history, alarmHistory);
     QQmlApplicationEngine engine;
     engine.setInitialProperties({{QStringLiteral("deviceModel"), QVariant::fromValue(&model)},
+                                 {QStringLiteral("csv"), QVariant::fromValue(&csv)},
+                                 {QStringLiteral("alarmHistory"), QVariant::fromValue(&alarmHistory)},
+                                 {QStringLiteral("historyViewModel"), QVariant::fromValue(&history)},
                                  {QStringLiteral("deviceManager"), QVariant::fromValue(&manager)}});
     engine.loadFromModule(QStringLiteral("EquipmentMonitor"), QStringLiteral("Main"));
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
@@ -92,12 +106,111 @@ void TestDashboard::switchesLiveDevicesAndRoutesCommands()
         return item ? item->property(property) : QVariant{};
     };
 
+    const auto now = QDateTime::currentDateTimeUtc();
+    QVERIFY(telemetry.saveBatch({
+        {devices[0]->deviceId(), "temperature", 22, "\u00b0C", now.addSecs(-1800)},
+        {devices[0]->deviceId(), "temperature", 56, "\u00b0C", now.addSecs(-600)},
+        {devices[1]->deviceId(), "humidity", 62, "%", now.addSecs(-300)}}));
+    QVERIFY(click("historyToggle"));
+    QTRY_COMPARE(read("historySamples", "text").toString(), QStringLiteral("2"));
+    QVERIFY(find("exportTelemetry") && find("exportTelemetry")->isEnabled());
+    QVERIFY(csv.prepareTelemetry(false));
+    const auto sampleFile = directory.filePath("history.csv");
+    csv.save(QUrl::fromLocalFile(sampleFile));
+    QTRY_VERIFY(!csv.busy());
+    QVERIFY(QFileInfo(sampleFile).size() > 0);
+    QTRY_VERIFY(find("csvResultButton") && find("csvResultButton")->isVisible());
+    QVERIFY(click("csvResultButton"));
+    QCOMPARE(read("historyChart", "threshold").toDouble(), 40.);
+    QVERIFY(read("historyChart", "ruleEnabled").toBool());
+    QVERIFY(click("range_1h"));
+    QTRY_COMPARE(read("historyChart", "series").toList().size(), 2);
+    auto *plot = find("historyPlot");
+    QVERIFY(plot);
+    QTRY_VERIFY(plot->width() > 200);
+    const auto center = plot->mapToScene(plot->boundingRect().center()).toPoint();
+    const auto beforePan = read("historyChart", "from").toDouble();
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, center);
+    QTest::mouseMove(window, center + QPoint(60, 0), 30);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, center + QPoint(60, 0));
+    QTRY_VERIFY(read("historyChart", "from").toDouble() < beforePan);
+    const auto shifted = read("historyChart", "from").toDouble();
+    QVERIFY(click("refreshHistory"));
+    QCOMPARE(read("historyChart", "from").toDouble(), shifted);
+    QVERIFY(click("resetHistory"));
+    QTRY_COMPARE(read("historyChart", "series").toList().size(), 2);
+    QVERIFY(click("zoomIn"));
+    QTRY_COMPARE(read("historyChart", "span").toDouble(), 1800000.);
+    QTRY_VERIFY(!history.loading() && !read("historyDashboard", "pending").toBool());
+    QVERIFY(click("zoomOut"));
+    QTRY_COMPARE(read("historyChart", "series").toList().size(), 2);
+    QVERIFY(click("metric_humidity"));
+    QTRY_COMPARE(read("historySamples", "text").toString(), QStringLiteral("0"));
+    QVERIFY(!read("historyChart", "ruleEnabled").toBool());
+    QVERIFY(click("deviceSelector1"));
+    QTRY_COMPARE(read("historyAverage", "text").toString(), QStringLiteral("62.00 %"));
+    QVERIFY(click("fitHistory"));
+    QTRY_COMPARE(read("historyChart", "series").toList().size(), 1);
+    QCOMPARE(read("historyChart", "span").toDouble(), 1000.);
+    QVERIFY(click("deviceSelector0"));
+    QVERIFY(click("historyToggle"));
     fleet.start();
     QTRY_VERIFY(find("deviceSelector2") && find("temperatureChart"));
     QTRY_VERIFY(devices[0]->alarmActive() && devices[1]->alarmActive());
     QTRY_VERIFY(devices[0]->sampleCount() >= 2 && devices[1]->sampleCount() >= 2
                 && devices[2]->sampleCount() >= 2);
     QCOMPARE(read("onlineCount", "text").toString(), QStringLiteral("3 Online"));
+    QVERIFY(click("live_pressure"));
+    QCOMPARE(read("temperatureCard", "label").toString(), QStringLiteral("Pressure"));
+    QVERIFY(read("temperatureCard", "value").toString().endsWith(" bar"));
+    QVERIFY(!devices[0]->ruleEnabled());
+    devices[0]->setAlarmThreshold(3.75);
+    QCOMPARE(read("thresholdInput", "value").toInt(), 375);
+    QCOMPARE(read("thresholdInput", "suffix").toString(), QStringLiteral("bar"));
+    QVERIFY(click("ruleToggle"));
+    QTRY_VERIFY(devices[0]->alarmActive());
+    QCOMPARE(read("temperatureChart", "threshold").toDouble(), 3.75);
+    auto *thresholdInput = find("thresholdInput");
+    QVERIFY(thresholdInput);
+    const auto increment = thresholdInput->mapToScene(
+        QPointF(thresholdInput->width() - 15, thresholdInput->height() / 2));
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, increment.toPoint());
+    QTRY_COMPARE(devices[0]->alarmThreshold(), 3.76);
+    QCOMPARE(rules.rule(devices[0]->deviceId(), "pressure")->threshold, 3.76);
+    QVERIFY(click("acknowledgeButton"));
+    QTRY_VERIFY(devices[0]->alarmAcknowledged());
+    QVERIFY(click("alarmSettingsButton"));
+    QTRY_VERIFY(find("hysteresisField"));
+    QVERIFY(find("hysteresisField")->setProperty("text", QStringLiteral("1")));
+    QVERIFY(find("delayField")->setProperty("text", QStringLiteral("2")));
+    QVERIFY(click("saveAlarmRule"));
+    QCOMPARE(rules.rule(devices[0]->deviceId(), "pressure")->delayMs, 2000);
+    QCOMPARE(rules.rule(devices[0]->deviceId(), "pressure")->hysteresis, 1.);
+    QVERIFY(click("alarmHistoryButton"));
+    QTRY_VERIFY(find("alarmList") && alarmHistory.entries().size() >= 3);
+    QVERIFY(click("allAlarmDevices"));
+    QTRY_COMPARE(alarmHistory.entries().size(), 2);
+    QVERIFY(find("journalStatus")->setProperty("currentIndex", 2));
+    QVERIFY(click("journalSearch"));
+    QTRY_COMPARE(alarmHistory.entries().size(), 1);
+    QCOMPARE(alarmHistory.entries().first().toMap()["metric"].toString(), "Pressure");
+    QVERIFY(find("exportAlarms") && find("exportAlarms")->isEnabled());
+    QVERIFY(csv.prepareAlarms());
+    const auto alarmFile = directory.filePath("alarms.csv");
+    csv.save(QUrl::fromLocalFile(alarmFile));
+    QTRY_VERIFY(!csv.busy());
+    QVERIFY(QFileInfo(alarmFile).size() > 0);
+    QTRY_VERIFY(find("csvResultButton") && find("csvResultButton")->isVisible());
+    QVERIFY(click("csvResultButton"));
+    QVERIFY(find("journalFrom")->setProperty("text", QStringLiteral("invalid")));
+    QVERIFY(!find("exportAlarms")->isEnabled());
+    QVERIFY(click("journalSearch"));
+    QVERIFY(!alarmHistory.errorMessage().isEmpty());
+    QVERIFY(click("closeJournal"));
+    QVERIFY(click("live_temperature"));
+    QVERIFY(devices[0]->alarmActive());
+    QVERIFY(!devices[0]->alarmAcknowledged());
+    QCOMPARE(devices[0]->alarmThreshold(), 40.);
     QVERIFY(click("deviceSelector1"));
     QVERIFY(click("acknowledgeButton"));
     QTRY_VERIFY(devices[1]->alarmAcknowledged());

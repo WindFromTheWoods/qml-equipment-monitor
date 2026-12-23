@@ -4,6 +4,7 @@ import QtQuick.Layouts
 Rectangle {
     id: chart
 
+    required property var metric
     required property var series
     required property real threshold
     required property bool ruleEnabled
@@ -34,7 +35,7 @@ Rectangle {
                 spacing: 3
 
                 Text {
-                    text: "REAL-TIME TEMPERATURE"
+                    text: "REAL-TIME " + chart.metric.label.toUpperCase() + " (" + chart.metric.unit + ")"
                     color: Theme.primaryText
                     font.pixelSize: 13
                     font.weight: Font.DemiBold
@@ -84,8 +85,12 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
 
-            readonly property real chartMinimum: 40
-            readonly property real chartMaximum: 120
+            readonly property var values: chart.ruleEnabled ? chart.series.concat([chart.threshold]) : chart.series
+            readonly property real low: values.length ? Math.min(...values) : 0
+            readonly property real high: values.length ? Math.max(...values) : 1
+            readonly property real padding: Math.max(0.1, (high - low) * 0.1)
+            readonly property real chartMinimum: low - padding
+            readonly property real chartMaximum: high + padding
 
             onWidthChanged: requestPaint()
             onHeightChanged: requestPaint()
@@ -93,7 +98,7 @@ Rectangle {
             onPaint: {
                 const ctx = getContext("2d")
                 const values = chart.series
-                const left = 42
+                const left = 58
                 const right = width - 12
                 const top = 10
                 const bottom = height - 12
@@ -104,7 +109,8 @@ Rectangle {
                 ctx.lineWidth = 1
                 ctx.font = "11px 'Segoe UI', sans-serif"
 
-                for (let gridValue = chartMinimum; gridValue <= chartMaximum; gridValue += 20) {
+                for (let i = 0; i <= 4; ++i) {
+                    const gridValue = chartMinimum + (chartMaximum - chartMinimum) * i / 4
                     const gridY = bottom - ((gridValue - chartMinimum)
                                         / (chartMaximum - chartMinimum)) * plotHeight
                     ctx.beginPath()
@@ -114,7 +120,7 @@ Rectangle {
                     ctx.stroke()
 
                     ctx.fillStyle = Theme.chartLabels
-                    ctx.fillText(gridValue.toString(), 8, gridY + 4)
+                    ctx.fillText(gridValue.toFixed(chartMaximum - chartMinimum < 2 ? 2 : 1), 8, gridY + 4)
                 }
 
                 if (chart.ruleEnabled) {

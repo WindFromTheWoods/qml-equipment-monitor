@@ -38,6 +38,8 @@ struct AlarmRule {
     AlarmSeverity severity{AlarmSeverity::Warning}; ///< Severity assigned to a matching alarm.
     /** @brief Only enabled rules can trigger an alarm. */
     bool enabled{true};
+    double hysteresis{0}; ///< Recovery margin in the metric unit.
+    qint64 delayMs{0}; ///< Required duration of consecutive violating measurements.
     qint64 id{0}; ///< SQLite identity, zero for an unsaved rule.
 };
 

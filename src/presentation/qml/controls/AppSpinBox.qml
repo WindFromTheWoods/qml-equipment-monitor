@@ -7,6 +7,11 @@ SpinBox {
     id: control
 
     property string suffix: ""
+    property int scale: 1
+    function formatValue(number, numberLocale) {
+        return Number(number / scale).toLocaleString(numberLocale, "f", scale === 1 ? 0 : 2)
+    }
+    textFromValue: (number, numberLocale) => formatValue(number, numberLocale)
 
     implicitWidth: 180
     implicitHeight: Theme.controlHeight
@@ -27,7 +32,7 @@ SpinBox {
     contentItem: TextInput {
         id: editor
 
-        text: control.displayText
+        text: control.formatValue(control.value, control.locale)
         font: control.font
         color: control.enabled ? Theme.primaryText : Theme.secondaryText
         selectionColor: Theme.cyan
